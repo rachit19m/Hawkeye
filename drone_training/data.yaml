@@ -1,0 +1,8 @@
+
+path: C:/Users/RACHIT/OneDrive/Videos/project_idp/drone_training
+
+train: images/train
+val: images/val
+
+names:
+  0: drone

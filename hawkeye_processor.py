@@ -1,0 +1,174 @@
+
+import csv
+from pathlib import Path
+
+import cv2
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import pandas as pd
+import numpy as np
+from ultralytics import YOLO
+
+
+PROJECT_DIR = Path(__file__).resolve().parent
+MODEL_PATH = PROJECT_DIR / "runs" / "detect" / "train-2" / "weights" / "best.pt"
+TRACKER_PATH = PROJECT_DIR / "hawkeye_botsort.yaml"
+
+
+def process_video(video_path: str) -> dict:
+    video_path = Path(video_path).resolve()
+
+    if not video_path.is_file():
+        raise FileNotFoundError(f"Video not found: {video_path}")
+
+    if not MODEL_PATH.is_file():
+        raise FileNotFoundError(f"Model not found: {MODEL_PATH}")
+
+    if not TRACKER_PATH.is_file():
+        raise FileNotFoundError(f"Tracker config not found: {TRACKER_PATH}")
+
+    base_name = video_path.stem
+    output_dir = PROJECT_DIR / "outputs" / base_name
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    csv_path = output_dir / f"{base_name}_botsort_movement.csv"
+    annotated_path = output_dir / f"{base_name}_botsort_annotated.mp4"
+    graph_path = output_dir / f"{base_name}_botsort_trajectory.png"
+
+    model = YOLO(str(MODEL_PATH))
+
+    cap = cv2.VideoCapture(str(video_path))
+    if not cap.isOpened():
+        raise ValueError("OpenCV could not open the uploaded video.")
+
+    fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+    width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+    height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    cap.release()
+
+    writer = cv2.VideoWriter(
+        str(annotated_path),
+        cv2.VideoWriter_fourcc(*"mp4v"),
+        fps,
+        (width, height),
+    )
+
+    if not writer.isOpened():
+        raise RuntimeError("Could not create the annotated video.")
+
+    rows = []
+    frame_number = 0
+
+    try:
+        results = model.track(
+            source=str(video_path),
+            stream=True,
+            tracker=str(TRACKER_PATH),
+            conf=0.10,
+            persist=True,
+            verbose=False,
+        )
+
+        for result in results:
+            writer.write(result.plot())
+            boxes = result.boxes
+
+            if boxes is not None and boxes.id is not None:
+                coordinates = boxes.xyxy.cpu().tolist()
+                ids = boxes.id.int().cpu().tolist()
+                confidences = boxes.conf.cpu().tolist()
+
+                for box, track_id, confidence in zip(
+                    coordinates, ids, confidences
+                ):
+                    x1, y1, x2, y2 = box
+                    rows.append({
+                        "frame": frame_number,
+                        "drone_id": track_id,
+                        "center_x": (x1 + x2) / 2,
+                        "center_y": (y1 + y2) / 2,
+                        "width": x2 - x1,
+                        "height": y2 - y1,
+                        "confidence": confidence,
+                    })
+
+            frame_number += 1
+    finally:
+        writer.release()
+
+    columns = [
+        "frame", "drone_id", "center_x", "center_y",
+        "width", "height", "confidence",
+    ]
+    data = pd.DataFrame(rows, columns=columns)
+    data.to_csv(csv_path, index=False)
+
+    if data.empty:
+        return {
+            "status": "completed",
+            "message": "Processing finished, but no tracked detections were found.",
+            "frames_processed": frame_number,
+            "detections": 0,
+            "tracks": [],
+            "annotated_video": str(annotated_path),
+            "movement_csv": str(csv_path),
+            "trajectory_plot": None,
+        }
+
+    data = data.sort_values(["drone_id", "frame"]).copy()
+
+    plt.figure(figsize=(11, 7))
+    for track_id, track in data.groupby("drone_id"):
+        plt.plot(
+            track["center_x"],
+            track["center_y"],
+            marker=".",
+            markersize=3,
+            linewidth=1.5,
+            label=f"ID {track_id}",
+        )
+        plt.scatter(track["center_x"].iloc[0], track["center_y"].iloc[0], marker="o")
+        plt.scatter(track["center_x"].iloc[-1], track["center_y"].iloc[-1], marker="x")
+
+    plt.title(f"Hawkeye Trajectory - {base_name}")
+    plt.xlabel("Image X coordinate (pixels)")
+    plt.ylabel("Image Y coordinate (pixels)")
+    plt.gca().invert_yaxis()
+    plt.grid(True, alpha=0.3)
+    plt.legend()
+    plt.tight_layout()
+    plt.savefig(graph_path, dpi=160)
+    plt.close()
+
+    data["dx"] = data.groupby("drone_id")["center_x"].diff()
+    data["dy"] = data.groupby("drone_id")["center_y"].diff()
+    data["movement_pixels"] = np.sqrt(data["dx"] ** 2 + data["dy"] ** 2)
+
+    tracks = []
+    for track_id, track in data.groupby("drone_id"):
+        movement = track["movement_pixels"].dropna()
+        tracks.append({
+            "track_id": int(track_id),
+            "detections": int(len(track)),
+            "mean_confidence": round(float(track["confidence"].mean()), 3),
+            "average_displacement_pixels": (
+                round(float(movement.mean()), 2) if not movement.empty else None
+            ),
+            "assessment": (
+                "TRACK PERSISTENT - CONTINUE MONITORING"
+                if len(track) >= 30
+                else "SHORT TRACK - INSUFFICIENT EVIDENCE"
+            ),
+        })
+
+    return {
+        "status": "completed",
+        "frames_processed": frame_number,
+        "detections": len(data),
+        "tracks": tracks,
+        "annotated_video": str(annotated_path),
+        "movement_csv": str(csv_path),
+        "trajectory_plot": str(graph_path),
+        "note": "Assessment does not determine threat or intent.",
+    }

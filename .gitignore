@@ -1,0 +1,22 @@
+﻿venv/
+.venv/
+__pycache__/
+*.pyc
+node_modules/
+dist/
+outputs/
+uploads/
+*.mp4
+*.avi
+*.mov
+*.mat
+.env
+.env.*
+!.env.example
+.pytest_cache/
+
+# Ignore YOLO training preview images
+runs/detect/train-2/*.jpg
+runs/detect/train-2/*.png
+
+frontend/DSDWVddsv.pdf
