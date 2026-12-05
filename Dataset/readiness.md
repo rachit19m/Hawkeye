@@ -1,0 +1,11 @@
+# Detection readiness plan
+
+Hawkeye currently has 301 verified Drone images from one source video and zero verified repository Other_Flying_Objects. The source manifest and annotation review table are the inputs for dataset preparation. Training requires user approval.
+
+1. **Review whole-object boxes.** Include the visible aircraft body, arms and distinguishable rotor tips. Keep visible bounds within the frame, record truncation or occlusion, and separate ambiguous or overlay-contaminated samples from the clean export. Review the ten proposed adjustments against their original images before applying them to a derived training export.
+2. **Verify both classes.** Review independent genuine UAV footage and conventional helicopters, airplanes and birds from authorized sources. Keep uncertain examples out of the training classes. For an ordinary one-class drone detector, verified other-aircraft frames can serve as negatives after confirming that they show no drone. Keep their aircraft-category tags for error analysis.
+3. **Partition by original video.** Assign every source video to exactly one of train, validation or test before selecting frames. Keep extracts, exact duplicates and near-duplicate segments from that source together. Keep the 301 frames from the known single source together. Validate no source group or duplicate crosses splits, and freeze the test set before model selection.
+4. **Evaluate by condition.** Reserve independently labeled examples with natural low light, motion blur, small targets and daylight. Compare baseline and any preprocessing on the same split. Report precision, recall, average precision, false positives on each other-aircraft group, and frame-processing time. Record counts by source and condition so adjacent frames do not inflate the apparent sample size.
+5. **Prototype the software dashboard after approval.** Start with authorized prerecorded clips. Show ordinary detection boxes, class, confidence, playback controls, and the evaluation run summary. Compare outputs and false positives manually before any live rollout.
+
+**Readiness check** requires reviewed annotations, verified examples from both classes, independent source videos in each split and a held-out evaluation set. The current manifest establishes the positive inventory and the remaining coverage gaps.
