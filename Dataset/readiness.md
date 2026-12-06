@@ -9,3 +9,7 @@ Hawkeye currently has 301 verified Drone images from one source video and zero v
 5. **Prototype the software dashboard after approval.** Start with authorized prerecorded clips. Show ordinary detection boxes, class, confidence, playback controls, and the evaluation run summary. Compare outputs and false positives manually before any live rollout.
 
 **Readiness check** requires reviewed annotations, verified examples from both classes, independent source videos in each split and a held-out evaluation set. The current manifest establishes the positive inventory and the remaining coverage gaps.
+
+## 6 December 2026 checkpoint
+
+Three byte-identical frame reproductions confirm the repository's verified Drone source. Supplementary review yielded two provisional drone scene groups and examples of conventional helicopters and birds. Treat same-scene clips as one group until capture provenance distinguishes them, and keep supplementary material outside the repository source manifest. The bird false positive on the paired crop check is a useful hard negative. See [the dated evaluation](reports/2026-12-06.md) for counts and the remaining split constraints.
