@@ -13,3 +13,7 @@ Hawkeye currently has 301 verified Drone images from one source video and zero v
 ## 6 December 2026 checkpoint
 
 Three byte-identical frame reproductions confirm the repository's verified Drone source. Supplementary review yielded two provisional drone scene groups and examples of conventional helicopters and birds. Treat same-scene clips as one group until capture provenance distinguishes them, and keep supplementary material outside the repository source manifest. The bird false positive on the paired crop check is a useful hard negative. See [the dated evaluation](reports/2026-12-06.md) for counts and the remaining split constraints.
+
+## 7 December 2026 checkpoint
+
+The existing train, validation and test subsets share one source video, and validation and test share all 60 blobs. A new visually distinct drone scene is a candidate for provenance review. Supplementary conventional airplane, helicopter and bird examples are available for future validation, with media retained in the supplementary store. The paired crop comparison accepted two of 15 crops and deferred 13. See [the dated readiness report](reports/2026-12-07.md).
