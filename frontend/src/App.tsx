@@ -132,7 +132,7 @@ function Sidebar({ active, setActive, open }: { active: Page; setActive: (p: Pag
   return <aside className={`sidebar ${open ? "mobile-open" : ""}`}>
     <div className="brand"><div className="brand-mark"><Icon name="target" size={21}/></div><div><strong>Hawkeye</strong><span>Drone video analysis</span></div></div>
     <div className="nav-label">WORKSPACE</div>
-    <nav>{nav.map((item) => <button key={item.name} className={`nav-item ${active === item.name ? "active" : ""}`} onClick={() => setActive(item.name)}><Icon name={item.icon}/><span>{item.name}</span>{item.name === "Payload Assessment" && <i>DEV</i>}</button>)}</nav>
+    <nav aria-label="Workspace navigation">{nav.map((item) => <button key={item.name} aria-current={active === item.name ? "page" : undefined} className={`nav-item ${active === item.name ? "active" : ""}`} onClick={() => setActive(item.name)}><Icon name={item.icon}/><span>{item.name}</span>{item.name === "Payload Assessment" && <i>DEV</i>}</button>)}</nav>
     <div className="side-footer">
       <div className="health-row"><span><i className="health-dot"/>System operational</span><small>v0.8.2</small></div>
       <div className="side-note"><Icon name="info" size={15}/><span>Academic prototype<br/>Demonstration environment</span></div>
@@ -239,7 +239,7 @@ function Overview({ openPage, video, status, result }: { openPage: (p: Page) => 
   const detectionCount = track?.detections.length ?? (isDemo ? 301 : 0);
   const meanConfidence = track?.detections.length ? track.detections.reduce((sum, item) => sum + item.confidence, 0) / track.detections.length : isDemo ? .852 : null;
   return <div className="content">
-    <div className="practical-heading"><div><div className="section-title">Analysis overview</div><p>{video ? `${video.file.name} is selected. ${status === "completed" ? "Analysis results are available." : "It has not been successfully analyzed."}` : "Review demonstration results or select a prerecorded video for analysis."}</p></div><Button icon="play" onClick={() => openPage("Video Analysis")}>Open video analysis</Button></div>
+    <section className="motion-hero"><div className="motion-art" aria-hidden="true"/><div className="motion-copy"><span>ACADEMIC RESEARCH PLATFORM</span><h1>Hawkeye.</h1><p>Computer vision research, in focus.</p></div></section><div className="practical-heading"><div><div className="section-title">Analysis overview</div><p>{video ? `${video.file.name} is selected. ${status === "completed" ? "Analysis results are available." : "It has not been successfully analyzed."}` : "Review demonstration results or select a prerecorded video for analysis."}</p></div><Button icon="play" onClick={() => openPage("Video Analysis")}>Open video analysis</Button></div>
     {isDemo && <div className="notice"><Icon name="info" size={16}/><span><strong>Demonstration data:</strong> Values shown below are from one 301-frame test video and are not overall model-performance metrics.</span></div>}
     {video && !result && <div className="notice"><Icon name="info" size={16}/><span><strong>No analysis result:</strong> Selecting a file does not process it. Connect the Python pipeline through an API before starting analysis.</span></div>}
     <div className="metrics-grid"><Metric label="PROCESSED VIDEOS" value={result ? "01" : isDemo ? "01" : "00"} detail={isDemo ? "Demonstration record" : result ? "Current session" : "No completed result"}/><Metric label="DETECTED TRACKS" value={String(result?.tracks.length ?? (isDemo ? 1 : 0)).padStart(2,"0")} detail={isDemo ? "Demonstration data" : result ? "Backend result" : "No result"}/><Metric label="FRAMES PROCESSED" value={String(frameCount)} detail={isDemo ? "Single test video" : result ? "Backend result" : "Not processed"}/><Metric label="ANALYSIS STATUS" value={isDemo ? "Demo" : status === "completed" ? "Completed" : status === "processing" ? "Processing" : status === "error" ? "Error" : "Not run"} detail={analysisBackend.label}/></div>
@@ -442,9 +442,9 @@ function App() {
   const [settings, setSettings] = useState<AnalysisSettings>({ confidenceThreshold: .5, persistenceFrames: 30, autoExportCsv: true });
   const [theme, setTheme] = useState<Theme>(() => {
     try {
-      return window.localStorage.getItem("hawkeye-theme") === "light" ? "light" : "dark";
+      return window.localStorage.getItem("hawkeye-theme") === "dark" ? "dark" : "light";
     } catch {
-      return "dark";
+      return "light";
     }
   });
   useEffect(() => {
