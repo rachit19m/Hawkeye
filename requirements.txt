@@ -1,0 +1,11 @@
+# Backend runtime dependencies; resolve in a fresh virtual environment.
+# Exact versions should be locked after a successful integration test.
+fastapi
+uvicorn
+python-multipart
+ultralytics
+opencv-python
+matplotlib
+pandas
+numpy
+lap>=0.5.12
