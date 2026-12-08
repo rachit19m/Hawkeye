@@ -1,0 +1,135 @@
+"""Audit Hawkeye's manifest, original YOLO box geometry and legacy splits."""
+
+import argparse
+import csv
+import json
+from collections import Counter, defaultdict
+from itertools import combinations
+from pathlib import Path, PurePosixPath
+
+
+CLASSES = ("Drone", "Other_Flying_Objects")
+SPLIT_PREFIXES = {
+    "train": ("drone_training/images/train/", "drone_training/train_images/"),
+    "validation": ("drone_training/images/val/",),
+    "test": ("drone_training/images/test/", "drone_training/test_images/"),
+}
+LABEL_ROOT = "drone_training/labels"
+SOURCE_IMAGE_ROOT = "drone_training/images"
+
+
+def read_rows(path):
+    with path.open(encoding="utf-8", newline="") as stream:
+        return list(csv.DictReader(stream))
+
+
+def check_box(text):
+    try:
+        class_id, center_x, center_y, width, height = map(float, text.split())
+    except ValueError:
+        return False
+    return (
+        class_id == 0
+        and 0 < width <= 1
+        and 0 < height <= 1
+        and width / 2 <= center_x <= 1 - width / 2
+        and height / 2 <= center_y <= 1 - height / 2
+    )
+
+
+def audit(root):
+    dataset = root / "Dataset"
+    rows = read_rows(dataset / "manifest.csv")
+    by_blob = defaultdict(list)
+    for row in rows:
+        by_blob[row["git_blob_sha"]].append(row)
+
+    problems = []
+    canonical = []
+    for digest, group in by_blob.items():
+        sources = [row for row in group if row["is_alias"] == "no"]
+        if len(sources) != 1:
+            problems.append(f"{digest}: expected one canonical path")
+            continue
+        source = sources[0]
+        canonical.append(source)
+        for row in group:
+            actual = (row["canonical_path"], row["status"], row["final_class"], row["source_group"])
+            expected = (source["source_path"], source["status"], source["final_class"], source["source_group"])
+            if actual != expected:
+                problems.append(f"{row['source_path']}: canonical path or label metadata differs")
+        verified = source["status"] == "verified"
+        if (verified and source["final_class"] not in CLASSES) or (not verified and source["final_class"]):
+            problems.append(f"{source['source_path']}: class does not match verification status")
+
+    verified = [row for row in canonical if row["status"] == "verified"]
+    class_counts = Counter(row["final_class"] for row in verified)
+    source_counts = {}
+    for label in CLASSES:
+        source_counts[label] = len({
+            row["source_group"] for row in verified
+            if row["final_class"] == label and row["source_group"]
+        })
+
+    box_audit = Counter(valid=0, invalid=0, missing=0)
+    for row in verified:
+        path = PurePosixPath(row["source_path"])
+        if row["final_class"] != "Drone" or path.parent.as_posix() != SOURCE_IMAGE_ROOT:
+            continue
+        label_file = root / LABEL_ROOT / path.with_suffix(".txt").name
+        if not label_file.is_file():
+            box_audit["missing"] += 1
+            continue
+        label_text = label_file.read_text(encoding="utf-8").strip()
+        label_lines = label_text.splitlines()
+        if label_lines and all(check_box(line) for line in label_lines):
+            box_audit["valid"] += 1
+        else:
+            box_audit["invalid"] += 1
+
+    groups = {}
+    hashes = {}
+    for split, prefixes in SPLIT_PREFIXES.items():
+        subset = [row for row in rows if row["source_path"].startswith(prefixes)]
+        groups[split] = {row["source_group"] for row in subset if row["source_group"]}
+        hashes[split] = {row["git_blob_sha"] for row in subset}
+    overlaps = {}
+    for first, second in combinations(SPLIT_PREFIXES, 2):
+        overlaps[f"{first}/{second}"] = {
+            "shared_image_blobs": len(hashes[first] & hashes[second]),
+            "shared_source_groups": sorted(groups[first] & groups[second]),
+        }
+    proposals = read_rows(dataset / "annotation_review.csv")
+    blockers = []
+    if problems:
+        blockers.append("Resolve manifest consistency errors.")
+    if any(not class_counts[label] for label in CLASSES):
+        blockers.append("Verify examples of both classes in the repository manifest.")
+    if any(source_counts[label] < len(SPLIT_PREFIXES) for label in CLASSES):
+        blockers.append("Verify enough independent source groups to populate all three splits.")
+    if any(item["shared_image_blobs"] or item["shared_source_groups"] for item in overlaps.values()):
+        blockers.append("Replace the overlapping legacy splits with source-disjoint splits.")
+    if box_audit["missing"] or box_audit["invalid"]:
+        blockers.append("Resolve missing or invalid canonical Drone labels.")
+    open_proposals = sum(row["review_status"].startswith("proposed") for row in proposals)
+    if open_proposals:
+        blockers.append("Review the outstanding whole-object bounding box proposals.")
+
+    return {
+        "image_paths": len(rows),
+        "unique_blobs": len(by_blob),
+        "verified_class_counts": {label: class_counts[label] for label in CLASSES},
+        "verified_source_group_counts": source_counts,
+        "original_drone_box_geometry": dict(box_audit),
+        "open_box_proposals": open_proposals,
+        "legacy_split_overlaps": overlaps,
+        "manifest_consistency_errors": problems,
+        "dataset_readiness_blockers": blockers,
+    }
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
+    arguments = parser.parse_args()
+    print(json.dumps(audit(arguments.root), indent=2))

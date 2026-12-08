@@ -17,3 +17,7 @@ Three byte-identical frame reproductions confirm the repository's verified Drone
 ## 7 December 2026 checkpoint
 
 The existing train, validation and test subsets share one source video, and validation and test share all 60 blobs. A new visually distinct drone scene is a candidate for provenance review. Supplementary conventional airplane, helicopter and bird examples are available for future validation, with media retained in the supplementary store. The paired crop comparison accepted two of 15 crops and deferred 13. See [the dated readiness report](reports/2026-12-07.md).
+
+## 8 December 2026 checkpoint
+
+Run `python Dataset/check_readiness.py` from a repository checkout to reproduce the canonical label geometry and legacy split audit. All 301 original boxes passed the coordinate checks, with ten whole-object proposals still open. No clip in the 12-clip supplementary sample was visually confirmed as naturally low light. See [the dated readiness report](reports/2026-12-08.md).
