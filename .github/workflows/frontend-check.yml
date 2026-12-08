@@ -1,0 +1,30 @@
+name: Frontend checks
+on:
+  pull_request:
+  push:
+    branches: [hawkeye/monochrome-motion]
+permissions:
+  contents: read
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install
+      - run: npm run build
+      - run: npm install --no-save --package-lock=false @playwright/test
+      - run: npx playwright install --with-deps chromium
+      - run: |
+          npm run dev -- --host 127.0.0.1 > /tmp/hawkeye-vite.log 2>&1 &
+          npx playwright test tests/redesign.spec.ts
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: frontend-browser-preview
+          path: frontend/test-results/
