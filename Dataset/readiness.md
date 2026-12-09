@@ -21,3 +21,7 @@ The existing train, validation and test subsets share one source video, and vali
 ## 8 December 2026 checkpoint
 
 Run `python Dataset/check_readiness.py` from a repository checkout to reproduce the canonical label geometry and legacy split audit. All 301 original boxes passed the coordinate checks, with ten whole-object proposals still open. No clip in the 12-clip supplementary sample was visually confirmed as naturally low light. See [the dated readiness report](reports/2026-12-08.md).
+
+## 9 December 2026 checkpoint
+
+A 48-clip supplementary inventory consolidates prior judgments and file digests. The paired brightness test deferred every drone crop after artificial dimming, compared with four correct drone acceptances at original brightness. Keep artificial stress-test results distinct from natural low-light evaluation. See [the dated readiness report](reports/2026-12-09.md).
