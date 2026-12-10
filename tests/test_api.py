@@ -2,6 +2,8 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 from pathlib import Path
 from unittest.mock import patch
 
@@ -73,6 +75,33 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 500)
         self.assertEqual(response.json(), {"detail": "Video processing failed."})
         self.assertEqual(list(self.outputs.iterdir()), [])
+
+    def test_busy_processing_can_be_retried_without_reuploading(self):
+        url = f"/process/{self.upload(b'example video').json()['saved_as']}"
+        entered = Event()
+        finish = Event()
+
+        def process(*args, **kwargs):
+            entered.set()
+            if not finish.wait(10):
+                raise RuntimeError("test did not release processing")
+            return {"status": "completed"}
+
+        with patch.object(backend_api, "process_video", side_effect=process) as mocked:
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                first = executor.submit(self.client.post, url)
+                try:
+                    self.assertTrue(entered.wait(5))
+                    busy = self.client.post(url)
+                    self.assertEqual(busy.status_code, 503)
+                    self.assertEqual(busy.headers["retry-after"], "10")
+                    self.assertEqual(mocked.call_count, 1)
+                    self.assertEqual(self.client.get("/health").status_code, 200)
+                finally:
+                    finish.set()
+                self.assertEqual(first.result(timeout=5).status_code, 200)
+            self.assertEqual(self.client.post(url).status_code, 200)
+            self.assertEqual(mocked.call_count, 2)
 
     def test_real_upload_processing_and_playback_range(self):
         video = self.root / "fixture.mp4"

@@ -1,5 +1,6 @@
 
 from pathlib import Path
+from threading import BoundedSemaphore
 from uuid import uuid4
 import logging
 import shutil
@@ -27,7 +28,8 @@ UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
 ALLOWED_EXTENSIONS = {".mp4", ".avi", ".mov", ".mkv", ".webm"}
-MAX_FILE_SIZE = 500 * 1024 * 1024  # 500 MB
+MAX_FILE_SIZE = 500 * 1024 * 1024
+processing_slot = BoundedSemaphore(1)  # 500 MB
 
 
 # ==========================================
@@ -130,6 +132,13 @@ def process_uploaded_video(filename: str, options: AnalysisOptions | None = None
     if not video_path.is_file():
         raise HTTPException(status_code=404, detail="Uploaded video not found. Upload it first.")
 
+    if not processing_slot.acquire(blocking=False):
+        raise HTTPException(
+            status_code=503,
+            detail="Another video is being analyzed. Try again shortly.",
+            headers={"Retry-After": "10"},
+        )
+
     # A processing attempt owns its output directory, including retries.
     output_dir = OUTPUT_DIR / uuid4().hex
     options = options or AnalysisOptions()
@@ -147,6 +156,8 @@ def process_uploaded_video(filename: str, options: AnalysisOptions | None = None
         shutil.rmtree(output_dir, ignore_errors=True)
         logger.exception("Processing failed for %s", filename)
         raise HTTPException(status_code=500, detail="Video processing failed.") from exc
+    finally:
+        processing_slot.release()
 
     for field in ("annotated_video", "movement_csv", "trajectory_plot"):
         if result.get(field):

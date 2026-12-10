@@ -16,3 +16,7 @@ H.264 playback. If FFmpeg is unavailable, the original annotated MP4 remains
 available for download. The test suite accepts invalid input and performs a real CPU inference run with a tiny clip made from checked-in frames. It also verifies the generated output URLs and byte-range video responses.
 
 GET `/health` should return `{"ok":true}`. Use the OpenAPI documentation at `/docs` to upload a short prerecorded file and process the returned `saved_as` with POST `/process/{filename}`. The optional JSON body accepts `confidence_threshold` (0.10–0.95) and `persistence_frames` (a positive integer). Calling without a body preserves the existing 0.10 and 30-frame defaults. The response includes the effective values in `analysis_options`. Artifact paths are relative to the API origin.
+
+Each Uvicorn process analyzes one video at a time. A concurrent processing request
+receives HTTP 503 and `Retry-After: 10`. Retry with the same `saved_as` value.
+Use a single worker for the documented CPU installation.
