@@ -77,3 +77,38 @@ test("shows the selected track's assessment and its run settings", async ({ page
   await expect(page.getByText("The track was detected in 1 frames against a threshold of 4.")).toBeVisible();
   await expect(page.getByText("0.20", { exact: true })).toBeVisible();
 });
+
+test("retries a busy backend without another upload and switches video previews", async ({ page }) => {
+  let uploads = 0;
+  let attempts = 0;
+  await page.route("http://127.0.0.1:8100/upload", route => {
+    uploads++;
+    return route.fulfill({ json: { saved_as: "retry.mp4" } });
+  });
+  await page.route("http://127.0.0.1:8100/process/retry.mp4", route => {
+    attempts++;
+    if (attempts === 1) return route.fulfill({ status: 503, json: { detail: "Busy" } });
+    return route.fulfill({
+      json: { status: "completed", frames_processed: 1, annotated_video: "/outputs/run/retry.mp4" },
+    });
+  });
+  await page.route("http://127.0.0.1:8100/outputs/run/retry.mp4", route => route.abort());
+  await page.goto("/");
+  await page.getByRole("button", { name: "Video Analysis", exact: true }).click();
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "retry.mp4",
+    mimeType: "video/mp4",
+    buffer: Buffer.from("fixture"),
+  });
+  const start = page.getByRole("button", { name: "Start analysis" });
+  await start.click();
+  await expect(page.getByRole("alert")).toContainText("Another video is being analyzed");
+  await start.click();
+  await expect(page.getByText("Annotated result", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Show source video" }).click();
+  await expect(page.getByText("Source video", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Show annotated result" }).click();
+  await expect(page.getByText("Annotated result", { exact: true })).toBeVisible();
+  expect(uploads).toBe(1);
+  expect(attempts).toBe(2);
+});

@@ -55,10 +55,14 @@ export type AnalysisSettings = {
   autoExportCsv: boolean;
 };
 
+export type AnalysisStage = "uploading" | "processing" | "loading";
+
 export type AnalysisRequest = {
   video: File;
   settings: AnalysisSettings;
   signal?: AbortSignal;
+  onStage?: (stage: AnalysisStage) => void;
+  previousUpload?: UploadResponse;
 };
 
 type UploadResponse = {
@@ -67,6 +71,12 @@ type UploadResponse = {
   saved_as?: string;
   size_bytes?: number;
 };
+
+export class AnalysisBusyError extends Error {
+  constructor(public readonly upload: UploadResponse) {
+    super("Another video is being analyzed. Try again shortly.");
+  }
+}
 
 type BackendTrack = {
   track_id?: string | number;
@@ -141,6 +151,8 @@ export const analysisBackend = {
     video,
     settings,
     signal,
+    onStage,
+    previousUpload,
   }: AnalysisRequest): Promise<AnalysisResult> {
     if (!apiBaseUrl) {
       throw new Error(
@@ -148,17 +160,18 @@ export const analysisBackend = {
       );
     }
 
-    // Step 1: Upload the video.
-    const form = new FormData();
-    form.append("file", video);
-
-    const uploadResponse = await fetch(`${apiBaseUrl}/upload`, {
-      method: "POST",
-      body: form,
-      signal,
-    });
-
-    const uploaded = await readJson<UploadResponse>(uploadResponse);
+    let uploaded = previousUpload;
+    if (!uploaded) {
+      onStage?.("uploading");
+      const form = new FormData();
+      form.append("file", video);
+      const uploadResponse = await fetch(`${apiBaseUrl}/upload`, {
+        method: "POST",
+        body: form,
+        signal,
+      });
+      uploaded = await readJson<UploadResponse>(uploadResponse);
+    }
 
     if (typeof uploaded.saved_as !== "string" || !/^[^/\\]+\.(mp4|mov|avi|mkv|webm)$/i.test(uploaded.saved_as)) {
       throw new Error(
@@ -169,6 +182,7 @@ export const analysisBackend = {
     // Step 2: Process the uploaded video.
     const filename = uploaded.saved_as;
 
+    onStage?.("processing");
     const processResponse = await fetch(
       `${apiBaseUrl}/process/${encodeURIComponent(filename)}`,
       {
@@ -182,6 +196,7 @@ export const analysisBackend = {
       }
     );
 
+    if (processResponse.status === 503) throw new AnalysisBusyError(uploaded);
     const processed = await readJson<ProcessResponse>(processResponse);
 
     if (processed.status !== "completed") {
@@ -199,6 +214,7 @@ export const analysisBackend = {
     const detectionsByTrack = new Map<string, DetectionPoint[]>();
 
     if (movementCsvUrl) {
+      onStage?.("loading");
       const csvResponse = await fetch(movementCsvUrl, { signal });
 
       if (!csvResponse.ok) {
