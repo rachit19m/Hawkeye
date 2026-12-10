@@ -1633,3 +1633,6 @@ body { min-width:0; }
 .app .direction-bars b,.app .needle {background:var(--text);}
 .app .nav-item.active {font-weight:600;}
 @media(max-width:560px){.motion-canvas{inset:0 0 0 20%;width:80%;opacity:.45}.app .nav-item{min-height:48px}.app .top-status .avatar{display:none}}
+
+.source-video-wrap a { color: var(--text); text-decoration: underline; font-size: 12px; }
+.source-video-wrap p { color: var(--muted); margin: 0; }

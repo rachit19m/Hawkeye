@@ -243,7 +243,7 @@ function MotionArt() {
     const host = canvas.parentElement!;
     const draw = (time: number) => {
       if (!start) start = time;
-      const t = reduced.matches ? 0 : (time - start) / 1000;
+      const t = reduced.matches ? 0 : Math.min((time - start) / 1000, 5);
       ctx.clearRect(0, 0, width, height);
       ctx.fillStyle = getComputedStyle(canvas).color;
       for (let row = 0; row < 18; row++) {
@@ -306,45 +306,29 @@ function formatFileSize(bytes: number) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function VideoAnalysis({ video, status, result, settings, onSelectVideo, onReset, onStatus, onResult }: { video: SelectedVideo | null; status: AnalysisStatus; result: AnalysisResult | null; settings: AnalysisSettings; onSelectVideo: (file: File) => void; onReset: () => void; onStatus: (status: AnalysisStatus) => void; onResult: (result: AnalysisResult | null) => void }) {
+function VideoAnalysis({ video, status, result, settings, onSelectVideo, onReset, onRun, requestError, onDuration }: { video: SelectedVideo | null; status: AnalysisStatus; result: AnalysisResult | null; settings: AnalysisSettings; onSelectVideo: (file: File) => void; onReset: () => void; onRun: () => void; requestError: string | null; onDuration: (duration: number) => void }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [message, setMessage] = useState<string | null>(null);
   const processing = status === "processing";
+  const [failedPreview, setFailedPreview] = useState<string | null>(null);
+  const annotatedUrl = result?.annotatedVideoUrl;
+  const previewSource = annotatedUrl ?? video?.previewUrl;
   const track = result?.tracks[0];
   const lastDetection = track?.detections.at(-1);
   const meanConfidence = track?.detections.length ? track.detections.reduce((sum, item) => sum + item.confidence, 0) / track.detections.length : null;
 
   const handleFile = (file?: File) => {
     if (!file) return;
-    const validExtension = /\.(mp4|mov|avi)$/i.test(file.name);
-    const validType = ["video/mp4", "video/quicktime", "video/x-msvideo", "video/avi"].includes(file.type);
-    if (!validExtension && !validType) {
-      setMessage("Unsupported file type. Select an MP4, MOV, or AVI video.");
+    if (!/\.(mp4|mov|avi|mkv|webm)$/i.test(file.name)) {
+      setMessage("Select an MP4, MOV, AVI, MKV, or WebM video.");
+      return;
+    }
+    if (file.size === 0 || file.size > 500 * 1024 * 1024) {
+      setMessage(file.size === 0 ? "The selected video is empty." : "Select a video no larger than 500 MB.");
       return;
     }
     setMessage(null);
     onSelectVideo(file);
-  };
-
-  const run = async () => {
-    if (!video || processing || !analysisBackend.isConfigured) return;
-    onStatus("processing");
-    onResult(null);
-    setMessage(null);
-    try {
-      const nextResult = await analysisBackend.submit({ video: video.file, settings });
-      onResult(nextResult);
-      onStatus("completed");
-      if (settings.autoExportCsv && nextResult.movementCsvUrl) {
-        const link = document.createElement("a");
-        link.href = nextResult.movementCsvUrl;
-        link.download = "drone_movement.csv";
-        link.click();
-      }
-    } catch (error) {
-      onStatus("error");
-      setMessage(error instanceof Error ? error.message : "Analysis failed. Check the backend connection and try again.");
-    }
   };
 
   const reset = () => {
@@ -354,16 +338,27 @@ function VideoAnalysis({ video, status, result, settings, onSelectVideo, onReset
   };
 
   return <div className="content">
-    <input ref={inputRef} className="visually-hidden" type="file" accept=".mp4,.mov,.avi,video/mp4,video/quicktime,video/x-msvideo" onChange={(event) => handleFile(event.target.files?.[0])}/>
+    <input ref={inputRef} className="visually-hidden" type="file" accept=".mp4,.mov,.avi,.mkv,.webm" onChange={(event) => { handleFile(event.target.files?.[0]); event.target.value = ""; }}/>
     <div className="workflow">
-      <Card className="file-picker"><div className="file-icon"><Icon name="video" size={22}/></div><div><span>{video ? "SELECTED INPUT" : "NO VIDEO SELECTED"}</span><strong>{video?.file.name ?? "Choose a prerecorded video"}</strong><small>{video ? `${formatFileSize(video.file.size)} · ${video.file.type || "Video file"}${video.duration ? ` · ${video.duration.toFixed(1)} sec` : ""}` : "MP4, MOV, or AVI"}</small></div><Button variant="secondary" icon="upload" onClick={() => inputRef.current?.click()}>{video ? "Select another" : "Select video"}</Button>{video && <Button variant="ghost" onClick={reset}>Reset</Button>}</Card>
-      <Button icon="play" onClick={run} disabled={!video || processing || !analysisBackend.isConfigured}>{processing ? "Processing…" : "Start analysis"}</Button>
+      <Card className="file-picker"><div className="file-icon"><Icon name="video" size={22}/></div><div><span>{video ? "SELECTED INPUT" : "NO VIDEO SELECTED"}</span><strong>{video?.file.name ?? "Choose a prerecorded video"}</strong><small>{video ? `${formatFileSize(video.file.size)} · ${video.file.type || "Video file"}${video.duration ? ` · ${video.duration.toFixed(1)} sec` : ""}` : "MP4, MOV, AVI, MKV, or WebM · Up to 500 MB"}</small></div><Button variant="secondary" icon="upload" onClick={() => inputRef.current?.click()}>{video ? "Select another" : "Select video"}</Button>{video && <Button variant="ghost" onClick={reset}>Reset</Button>}</Card>
+      <Button icon="play" onClick={() => { setMessage(null); onRun(); }} disabled={!video || processing || !analysisBackend.isConfigured}>{processing ? "Processing…" : "Start analysis"}</Button>
     </div>
     {!analysisBackend.isConfigured && <div className="notice"><Icon name="info" size={16}/><span><strong>Backend not connected:</strong> Video selection and source preview work, but analysis requires a Python API configured with <code>VITE_ANALYSIS_API_URL</code>.</span></div>}
-    {message && <div className="notice error-notice" role="alert"><Icon name="alert" size={16}/><span>{message}</span></div>}
+    {(message || requestError) && <div className="notice error-notice" role="alert"><Icon name="alert" size={16}/><span>{message || requestError}</span></div>}
     {processing && <div className="progress indeterminate" role="status" aria-live="polite"><div><span className="processing-label"><i className="processing-dot"/>Waiting for the Python analysis pipeline</span><strong>Progress unavailable</strong></div><i><span/></i></div>}
     <div className="analysis-layout">
-      <Card className="analysis-video"><CardHeader title={result ? "Annotated result" : "Source video"} eyebrow="PRERECORDED VIDEO" action={<Badge tone={result ? "good" : video ? "warn" : "neutral"}>{result ? "Processed" : video ? "Not analyzed" : "Empty"}</Badge>}/>{result?.annotatedVideoUrl ? <video className="source-video" src={result.annotatedVideoUrl} controls aria-label="Annotated analysis video"/> : video && video.file.type !== "video/x-msvideo" ? <div className="source-video-wrap"><video className="source-video" src={video.previewUrl} controls aria-label="Selected source video"/><span>Source preview · no detection overlays</span></div> : <div className="analysis-empty"><Icon name="video" size={28}/><strong>{video ? "Preview unavailable for this format" : "No video selected"}</strong><span>{video ? "The file can still be submitted when a backend is connected." : "Select a prerecorded video to preview it here."}</span></div>}</Card>
+      <Card className="analysis-video">
+        <CardHeader title={result ? "Annotated result" : "Source video"} eyebrow="PRERECORDED VIDEO" action={<Badge tone={result ? "good" : video ? "warn" : "neutral"}>{result ? "Processed" : video ? "Not analyzed" : "Empty"}</Badge>}/>
+        {previewSource ? <div className="source-video-wrap">
+            {failedPreview === previewSource
+              ? <p role="status">This browser could not play the video. {annotatedUrl ? "Download it to open in a media player." : "You can still submit it for analysis."}</p>
+              : <video key={previewSource} className="source-video" src={previewSource} controls playsInline preload="metadata"
+                  aria-label={annotatedUrl ? "Annotated analysis video" : "Selected source video"}
+                  onError={() => setFailedPreview(previewSource)}
+                  onLoadedMetadata={event => { if (!annotatedUrl) onDuration(event.currentTarget.duration); }}/>}
+            {annotatedUrl && <a href={`${annotatedUrl}?download=true`} download>Download annotated video</a>}
+          </div> : <div className="analysis-empty"><Icon name="video" size={28}/><strong>No video selected</strong><span>Select a prerecorded video to preview it here.</span></div>}
+      </Card>
       <div className="right-stack">
         <Card><CardHeader title="Detection result" eyebrow={track ? `TRACK ${track.id}` : "NO RESULT"}/>{track && lastDetection ? <><div className="detection-score"><div><span>MEAN CONFIDENCE</span><strong>{((meanConfidence ?? 0) * 100).toFixed(1)}%</strong></div></div><div className="data-list"><div><span>Last centre coordinate</span><strong>{lastDetection.x.toFixed(0)} × {lastDetection.y.toFixed(0)} px</strong></div><div><span>Frame range</span><strong>{track.detections[0]?.frame ?? "—"}–{lastDetection.frame}</strong></div><div><span>Detection count</span><strong>{track.detections.length}</strong></div><div><span>Track ID</span><strong>{track.id}</strong></div></div></> : <div className="compact-empty"><Icon name="target" size={22}/><strong>No detection result</strong><span>Results appear only after the backend successfully processes a video.</span></div>}</Card>
         <Card><CardHeader title="Analysis configuration" eyebrow="PIPELINE"/><div className="data-list"><div><span>Detection model</span><strong>Custom YOLO11n</strong></div><div><span>Tracking method</span><strong>BoT-SORT</strong></div><div><span>Confidence threshold</span><strong>{settings.confidenceThreshold.toFixed(2)}</strong></div><div><span>Persistence threshold</span><strong>{settings.persistenceFrames} frames</strong></div></div></Card>
@@ -488,6 +483,8 @@ function App() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [selectedVideo, setSelectedVideo] = useState<SelectedVideo | null>(null);
   const [analysisStatus, setAnalysisStatus] = useState<AnalysisStatus>("idle");
+  const activeAnalysis = useRef<AbortController | null>(null);
+  const [requestError, setRequestError] = useState<string | null>(null);
   const [analysisResult, setAnalysisResult] = useState<AnalysisResult | null>(null);
   const [settings, setSettings] = useState<AnalysisSettings>({ confidenceThreshold: .5, persistenceFrames: 30, autoExportCsv: true });
   const [theme, setTheme] = useState<Theme>(() => {
@@ -511,27 +508,56 @@ function App() {
   }, [selectedPreviewUrl]);
 
   const selectVideo = (file: File) => {
+    activeAnalysis.current?.abort();
+    activeAnalysis.current = null;
+    setRequestError(null);
     const previewUrl = URL.createObjectURL(file);
     setSelectedVideo({ file, previewUrl });
     setAnalysisResult(null);
     setAnalysisStatus("ready");
-    const metadataReader = document.createElement("video");
-    metadataReader.preload = "metadata";
-    metadataReader.src = previewUrl;
-    metadataReader.onloadedmetadata = () => {
-      setSelectedVideo(current => current?.file === file ? { ...current, duration: Number.isFinite(metadataReader.duration) ? metadataReader.duration : undefined } : current);
-    };
   };
   const resetVideo = () => {
+    activeAnalysis.current?.abort();
+    activeAnalysis.current = null;
+    setRequestError(null);
     setSelectedVideo(null);
     setAnalysisResult(null);
     setAnalysisStatus("idle");
+  };
+
+  const runAnalysis = async () => {
+    if (!selectedVideo || activeAnalysis.current) return;
+    const controller = new AbortController();
+    activeAnalysis.current = controller;
+    setRequestError(null);
+    setAnalysisStatus("processing");
+    setAnalysisResult(null);
+    try {
+      const result = await analysisBackend.submit({ video: selectedVideo.file, settings, signal: controller.signal });
+      if (controller.signal.aborted) return;
+      setAnalysisResult(result);
+      setAnalysisStatus("completed");
+      if (settings.autoExportCsv && result.movementCsvUrl) {
+        const link = document.createElement("a");
+        link.href = result.movementCsvUrl;
+        link.download = "drone_movement.csv";
+        link.click();
+      }
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      setAnalysisStatus("error");
+      setRequestError(error instanceof Error ? error.message : "Analysis failed.");
+    } finally {
+      if (activeAnalysis.current === controller) activeAnalysis.current = null;
+    }
   };
   const navigate = (nextPage: Page) => {
     setPage(nextPage);
     setMobileNavOpen(false);
   };
-  const content = page === "Overview" ? <Overview openPage={navigate} video={selectedVideo} status={analysisStatus} result={analysisResult}/> : page === "Video Analysis" ? <VideoAnalysis video={selectedVideo} status={analysisStatus} result={analysisResult} settings={settings} onSelectVideo={selectVideo} onReset={resetVideo} onStatus={setAnalysisStatus} onResult={setAnalysisResult}/> : page === "Tracking & Trajectory" ? <Trajectory result={analysisResult}/> : page === "Payload Assessment" ? <Payload result={analysisResult}/> : page === "Event Logs" ? <Logs result={analysisResult}/> : page === "Dataset & Model" ? <ModelInfo/> : <Settings settings={settings} onSave={setSettings}/>;
+  const content = page === "Overview" ? <Overview openPage={navigate} video={selectedVideo} status={analysisStatus} result={analysisResult}/> : page === "Video Analysis" ? <VideoAnalysis video={selectedVideo} status={analysisStatus} result={analysisResult} settings={settings} onSelectVideo={selectVideo} onReset={resetVideo} onRun={runAnalysis} requestError={requestError} onDuration={duration => {
+    if (Number.isFinite(duration)) setSelectedVideo(current => current && { ...current, duration });
+  }}/> : page === "Tracking & Trajectory" ? <Trajectory result={analysisResult}/> : page === "Payload Assessment" ? <Payload result={analysisResult}/> : page === "Event Logs" ? <Logs result={analysisResult}/> : page === "Dataset & Model" ? <ModelInfo/> : <Settings settings={settings} onSave={setSettings}/>;
   return <div className="app"><Sidebar active={page} setActive={navigate} open={mobileNavOpen}/>{mobileNavOpen && <button className="mobile-scrim" onClick={() => setMobileNavOpen(false)} aria-label="Close navigation"/>}<main><Header page={page} theme={theme} setTheme={setTheme} video={selectedVideo} status={analysisStatus} onMenu={() => setMobileNavOpen(true)}/><div key={page} className="page-transition">{content}</div></main></div>;
 }
 
