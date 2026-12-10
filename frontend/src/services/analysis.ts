@@ -40,6 +40,7 @@ export type AnalysisResult = {
   videoName: string;
   processedAt: string;
   frameCount: number;
+  analysisOptions: Pick<AnalysisSettings, "confidenceThreshold" | "persistenceFrames">;
   annotatedVideoUrl?: string;
   movementCsvUrl?: string;
   trajectoryImageUrl?: string;
@@ -54,10 +55,14 @@ export type AnalysisSettings = {
   autoExportCsv: boolean;
 };
 
+export type AnalysisStage = "uploading" | "processing" | "loading";
+
 export type AnalysisRequest = {
   video: File;
   settings: AnalysisSettings;
   signal?: AbortSignal;
+  onStage?: (stage: AnalysisStage) => void;
+  previousUpload?: UploadResponse;
 };
 
 type UploadResponse = {
@@ -66,6 +71,12 @@ type UploadResponse = {
   saved_as?: string;
   size_bytes?: number;
 };
+
+export class AnalysisBusyError extends Error {
+  constructor(public readonly upload: UploadResponse) {
+    super("Another video is being analyzed. Try again shortly.");
+  }
+}
 
 type BackendTrack = {
   track_id?: string | number;
@@ -77,6 +88,7 @@ type BackendTrack = {
 
 type ProcessResponse = {
   status?: string;
+  analysis_options?: { confidence_threshold: number; persistence_frames: number };
   frames_processed?: number;
   detections?: number;
   tracks?: BackendTrack[];
@@ -92,12 +104,11 @@ const apiBaseUrl = (
 
 async function readJson<T>(response: Response): Promise<T> {
   if (!response.ok) {
-    const message = await response.text();
-    throw new Error(
-      `API request failed (${response.status}): ${
-        message || response.statusText
-      }`
-    );
+    const body = await response.json().catch(() => null);
+    const detail = body?.detail;
+    if (typeof detail === "string") throw new Error(detail);
+    if (response.status === 422) throw new Error("Check the selected video and analysis settings.");
+    throw new Error(`API request failed (${response.status}).`);
   }
 
   return response.json() as Promise<T>;
@@ -140,6 +151,8 @@ export const analysisBackend = {
     video,
     settings,
     signal,
+    onStage,
+    previousUpload,
   }: AnalysisRequest): Promise<AnalysisResult> {
     if (!apiBaseUrl) {
       throw new Error(
@@ -147,124 +160,132 @@ export const analysisBackend = {
       );
     }
 
-    // Step 1: Upload the video.
-    const form = new FormData();
-    form.append("file", video);
+    let uploaded = previousUpload;
+    if (!uploaded) {
+      onStage?.("uploading");
+      const form = new FormData();
+      form.append("file", video);
+      const uploadResponse = await fetch(`${apiBaseUrl}/upload`, {
+        method: "POST",
+        body: form,
+        signal,
+      });
+      uploaded = await readJson<UploadResponse>(uploadResponse);
+    }
 
-    const uploadResponse = await fetch(`${apiBaseUrl}/upload`, {
-      method: "POST",
-      body: form,
-      signal,
-    });
-
-    const uploaded = await readJson<UploadResponse>(uploadResponse);
-
-    if (!uploaded.saved_as) {
+    if (typeof uploaded.saved_as !== "string" || !/^[^/\\]+\.(mp4|mov|avi|mkv|webm)$/i.test(uploaded.saved_as)) {
       throw new Error(
         "The upload endpoint did not return saved_as. Check the /upload response in Swagger."
       );
     }
 
     // Step 2: Process the uploaded video.
-    const filename = uploaded.saved_as.split(/[\\/]/).pop();
+    const filename = uploaded.saved_as;
 
-    if (!filename) {
-      throw new Error("The backend returned an invalid saved filename.");
-    }
-
+    onStage?.("processing");
     const processResponse = await fetch(
       `${apiBaseUrl}/process/${encodeURIComponent(filename)}`,
       {
         method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          confidence_threshold: settings.confidenceThreshold,
+          persistence_frames: settings.persistenceFrames,
+        }),
         signal,
       }
     );
 
+    if (processResponse.status === 503) throw new AnalysisBusyError(uploaded);
     const processed = await readJson<ProcessResponse>(processResponse);
 
-    if (processed.status && processed.status !== "completed") {
+    if (processed.status !== "completed") {
       throw new Error(
         `The backend did not complete processing. Status: ${processed.status}`
       );
     }
 
-    
-const backendTracks = Array.isArray(processed.tracks)
-  ? processed.tracks
-  : [];
+    const backendTracks = Array.isArray(processed.tracks)
+      ? processed.tracks
+      : [];
 
-const movementCsvUrl = makeFileUrl(processed.movement_csv);
+    const movementCsvUrl = makeFileUrl(processed.movement_csv);
 
-const detectionsByTrack = new Map<string, DetectionPoint[]>();
+    const detectionsByTrack = new Map<string, DetectionPoint[]>();
 
-if (movementCsvUrl) {
-  const csvResponse = await fetch(movementCsvUrl, { signal });
+    if (movementCsvUrl) {
+      onStage?.("loading");
+      const csvResponse = await fetch(movementCsvUrl, { signal });
 
-  if (!csvResponse.ok) {
-    throw new Error("Analysis finished, but the movement CSV could not be loaded.");
-  }
+      if (!csvResponse.ok) {
+        throw new Error("Analysis finished, but the movement CSV could not be loaded.");
+      }
 
-  const csvText = await csvResponse.text();
-  const lines = csvText.trim().split(/\r?\n/);
+      const csvText = await csvResponse.text();
+      const lines = csvText.trim().split(/\r?\n/);
 
-  for (const line of lines.slice(1)) {
-    if (!line.trim()) continue;
+      for (const line of lines.slice(1)) {
+        if (!line.trim()) continue;
 
-    const columns = line.split(",");
-    if (columns.length < 7) continue;
+        const columns = line.split(",");
+        if (columns.length < 7) continue;
 
-    const [frameText, idText, xText, yText, widthText, heightText, confidenceText] =
-      columns;
+        const [frameText, idText, xText, yText, widthText, heightText, confidenceText] =
+          columns;
 
-    const frame = Number(frameText);
-    const x = Number(xText);
-    const y = Number(yText);
-    const width = Number(widthText);
-    const height = Number(heightText);
-    const confidence = Number(confidenceText);
-    const id = idText.trim();
+        const frame = Number(frameText);
+        const x = Number(xText);
+        const y = Number(yText);
+        const width = Number(widthText);
+        const height = Number(heightText);
+        const confidence = Number(confidenceText);
+        const id = idText.trim();
 
-    if (
-      !id ||
-      ![frame, x, y, confidence].every(Number.isFinite)
-    ) {
-      continue;
+        if (
+          !id ||
+          ![frame, x, y, confidence].every(Number.isFinite)
+        ) {
+          continue;
+        }
+
+        const point: DetectionPoint = {
+          frame,
+          x,
+          y,
+          ...(Number.isFinite(width) ? { width } : {}),
+          ...(Number.isFinite(height) ? { height } : {}),
+          confidence,
+        };
+
+        const existing = detectionsByTrack.get(id) ?? [];
+        existing.push(point);
+        detectionsByTrack.set(id, existing);
+      }
     }
 
-    const point: DetectionPoint = {
-      frame,
-      x,
-      y,
-      ...(Number.isFinite(width) ? { width } : {}),
-      ...(Number.isFinite(height) ? { height } : {}),
-      confidence,
-    };
+    const tracks: TrackResult[] = [...detectionsByTrack.entries()]
+      .map(([id, detections]) => ({
+        id,
+        detections: detections.sort((a, b) => a.frame - b.frame),
+      }));
 
-    const existing = detectionsByTrack.get(id) ?? [];
-    existing.push(point);
-    detectionsByTrack.set(id, existing);
-  }
-}
-
-const tracks: TrackResult[] = [...detectionsByTrack.entries()]
-  .map(([id, detections]) => ({
-    id,
-    detections: detections.sort((a, b) => a.frame - b.frame),
-  }));
-
-// If the CSV is empty, preserve the backend's track summaries.
-// Do not invent frame coordinates.
-if (tracks.length === 0) {
-  for (const track of backendTracks) {
-    tracks.push({
-      id: String(track.track_id ?? "unknown"),
-      detections: [],
-    });
-  }
-}
-
+    // If the CSV is empty, preserve the backend's track summaries.
+    // Do not invent frame coordinates.
+    if (tracks.length === 0) {
+      for (const track of backendTracks) {
+        tracks.push({
+          id: String(track.track_id ?? "unknown"),
+          detections: [],
+        });
+      }
+    }
 
     const timestamp = new Date().toISOString();
+    const primaryTrack = backendTracks.find(track => String(track.track_id) === tracks[0]?.id);
+    const analysisOptions = {
+      confidenceThreshold: processed.analysis_options?.confidence_threshold ?? settings.confidenceThreshold,
+      persistenceFrames: processed.analysis_options?.persistence_frames ?? settings.persistenceFrames,
+    };
 
     const events: AnalysisEvent[] = backendTracks.map((track, index) => ({
       id: `${filename}-track-${track.track_id ?? index}`,
@@ -301,6 +322,15 @@ if (tracks.length === 0) {
       movementCsvUrl,
       trajectoryImageUrl: makeFileUrl(processed.trajectory_plot),
       tracks,
+      analysisOptions,
+      assessment: primaryTrack?.assessment && typeof primaryTrack.detections === "number"
+        ? {
+            status: primaryTrack.assessment,
+            persistent: primaryTrack.assessment.startsWith("TRACK PERSISTENT"),
+            detectedFrames: primaryTrack.detections,
+            thresholdFrames: analysisOptions.persistenceFrames,
+          }
+        : undefined,
       events,
     };
   },
