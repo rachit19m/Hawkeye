@@ -2,6 +2,7 @@
 
 import argparse
 import csv
+import hashlib
 import json
 from collections import Counter, defaultdict
 from itertools import combinations
@@ -23,6 +24,39 @@ def read_rows(path):
         return list(csv.DictReader(stream))
 
 
+def check_manifest_files(root, rows):
+    """Verify each inventory entry against the checkout without writing files."""
+    root = root.resolve()
+    seen = set()
+    errors = []
+    for row in rows:
+        source = row["source_path"]
+        relative = PurePosixPath(source)
+        if source in seen:
+            errors.append(f"{source}: duplicate inventory path")
+            continue
+        seen.add(source)
+        if not source or relative.is_absolute() or ".." in relative.parts:
+            errors.append(f"{source}: expected a repository-relative path")
+            continue
+        try:
+            path = (root / relative).resolve(strict=True)
+            if not path.is_relative_to(root) or not path.is_file():
+                errors.append(f"{source}: expected a file inside the checkout")
+                continue
+            with path.open("rb") as stream:
+                digest = hashlib.sha1(usedforsecurity=False)
+                digest.update(f"blob {path.stat().st_size}\0".encode("ascii"))
+                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                    digest.update(chunk)
+        except (OSError, RuntimeError):
+            errors.append(f"{source}: missing or unreadable")
+            continue
+        if digest.hexdigest() != row["git_blob_sha"]:
+            errors.append(f"{source}: bytes differ from the recorded Git blob")
+    return errors
+
+
 def check_box(text):
     try:
         class_id, center_x, center_y, width, height = map(float, text.split())
@@ -40,6 +74,7 @@ def check_box(text):
 def audit(root):
     dataset = root / "Dataset"
     rows = read_rows(dataset / "manifest.csv")
+    file_errors = check_manifest_files(root, rows)
     by_blob = defaultdict(list)
     for row in rows:
         by_blob[row["git_blob_sha"]].append(row)
@@ -101,6 +136,8 @@ def audit(root):
         }
     proposals = read_rows(dataset / "annotation_review.csv")
     blockers = []
+    if file_errors:
+        blockers.append("Resolve missing or changed files in the inventory.")
     if problems:
         blockers.append("Resolve manifest consistency errors.")
     if any(not class_counts[label] for label in CLASSES):
@@ -123,6 +160,7 @@ def audit(root):
         "original_drone_box_geometry": dict(box_audit),
         "open_box_proposals": open_proposals,
         "legacy_split_overlaps": overlaps,
+        "manifest_file_errors": file_errors,
         "manifest_consistency_errors": problems,
         "dataset_readiness_blockers": blockers,
     }
@@ -131,5 +169,11 @@ def audit(root):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
+    parser.add_argument("--require-ready", action="store_true", help="Also fail if dataset readiness blockers are present.")
     arguments = parser.parse_args()
-    print(json.dumps(audit(arguments.root), indent=2))
+    result = audit(arguments.root)
+    print(json.dumps(result, indent=2))
+    if result["manifest_file_errors"] or result["manifest_consistency_errors"]:
+        raise SystemExit(1)
+    if arguments.require_ready and result["dataset_readiness_blockers"]:
+        raise SystemExit(1)
