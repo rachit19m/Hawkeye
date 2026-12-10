@@ -14,9 +14,11 @@ Use benign prerecorded footage with independently known object identities. Recor
 From the repository root with the CPU backend dependencies installed:
 
 ```sh
-OMP_NUM_THREADS=2 .venv/bin/python -m evaluation.run_prerecorded_baseline
+OMP_NUM_THREADS=2 .venv/bin/python -m evaluation.run_prerecorded_baseline --report /tmp/hawkeye-identity.json
 python -m unittest evaluation.test_identity_consistency -v
 ```
+
+The optional JSON report records input and model digests, dependency versions, and the number of detections at each scored endpoint. Logs remain separate from the report.
 
 The runner builds two temporary 10 fps clips from repository frames 0–23.
 Both compare the same annotated object immediately before and after the point

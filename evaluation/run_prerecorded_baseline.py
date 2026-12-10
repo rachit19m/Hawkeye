@@ -1,9 +1,12 @@
 """Run an offline, single-object continuity check on the bundled example frames."""
 
+import argparse
 import csv
+import hashlib
 import json
 import tempfile
 from collections import defaultdict
+from importlib.metadata import version
 from pathlib import Path
 from unittest.mock import patch
 
@@ -19,6 +22,7 @@ BEFORE = 11
 AFTER = 12
 FPS = 10
 VISIBLE_FRAMES = 24
+MINIMUM_IOU = 0.50
 
 
 def read_image(index):
@@ -68,21 +72,60 @@ def run_case(directory, blank_frames):
         for row in csv.DictReader(stream):
             box = Box(*(float(row[key]) for key in ("center_x", "center_y", "width", "height")))
             observations[int(row["frame"])].append((int(row["drone_id"]), box))
-    before_ids = matching_ids(annotated_box(BEFORE, width, height), observations[BEFORE])
-    after_ids = matching_ids(annotated_box(AFTER, width, height), observations[AFTER + blank_frames])
+    after_frame = AFTER + blank_frames
+    before_ids = matching_ids(annotated_box(BEFORE, width, height), observations[BEFORE], MINIMUM_IOU)
+    after_ids = matching_ids(annotated_box(AFTER, width, height), observations[after_frame], MINIMUM_IOU)
     return {
         "blank_frames": blank_frames,
         "frames_processed": result["frames_processed"],
+        "before_video_frame": BEFORE,
+        "after_video_frame": after_frame,
+        "before_detection_count": len(observations[BEFORE]),
+        "after_detection_count": len(observations[after_frame]),
         "before_ids": before_ids,
         "after_ids": after_ids,
         "outcome": compare(before_ids, after_ids),
     }
 
 
+def sha256(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--report", type=Path, help="Write standalone JSON evidence to this file.")
+    arguments = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="hawkeye-identity-") as directory:
         results = [run_case(Path(directory), gap) for gap in (0, 15)]
-    print(json.dumps(results, indent=2))
+
+    if arguments.report is None:
+        print(json.dumps(results, indent=2))
+        return
+    report = {
+        "model_sha256": sha256(hawkeye_processor.MODEL_PATH),
+        "tracker_sha256": sha256(hawkeye_processor.TRACKER_PATH),
+        "dependencies": {
+            "opencv": cv2.__version__,
+            "torch": version("torch"),
+            "ultralytics": version("ultralytics"),
+        },
+        "fixture": {
+            "frames": [
+                sha256(SOURCE / "images" / f"frame_{index:04d}.jpg")
+                for index in range(VISIBLE_FRAMES)
+            ],
+            "fps": FPS,
+            "minimum_iou": MINIMUM_IOU,
+            "reference_labels": {
+                str(index): sha256(SOURCE / "labels" / f"frame_{index:04d}.txt")
+                for index in (BEFORE, AFTER)
+            },
+        },
+        "results": results,
+    }
+    arguments.report.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":
