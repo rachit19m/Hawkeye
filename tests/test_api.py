@@ -1,3 +1,5 @@
+import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -86,3 +88,14 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(video_range.status_code, 206)
         self.assertTrue(video_range.headers["content-disposition"].startswith("inline"))
         self.assertEqual(len(video_range.content), 16)
+        download = self.client.get(result["annotated_video"], params={"download": "true"})
+        self.assertTrue(download.headers["content-disposition"].startswith("attachment"))
+        if shutil.which("ffmpeg") and shutil.which("ffprobe"):
+            saved_video = self.root / "annotated.mp4"
+            saved_video.write_bytes(download.content)
+            codec = subprocess.check_output(
+                ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                 "stream=codec_name", "-of", "default=nw=1:nk=1", str(saved_video)],
+                text=True,
+            )
+            self.assertEqual(codec.strip(), "h264")

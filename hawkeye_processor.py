@@ -1,4 +1,7 @@
 
+import logging
+import shutil
+import subprocess
 from pathlib import Path
 
 import cv2
@@ -10,6 +13,9 @@ import numpy as np
 from ultralytics import YOLO
 
 
+logger = logging.getLogger(__name__)
+
+
 PROJECT_DIR = Path(__file__).resolve().parent
 MODEL_PATH = PROJECT_DIR / "runs" / "detect" / "train-2" / "weights" / "best.pt"
 TRACKER_PATH = PROJECT_DIR / "hawkeye_botsort.yaml"
@@ -17,6 +23,33 @@ TRACKER_PATH = PROJECT_DIR / "hawkeye_botsort.yaml"
 
 class InvalidVideoError(ValueError):
     """An input video cannot be decoded."""
+
+
+def encode_for_browser(path: Path) -> None:
+    """Keep the OpenCV output as a downloadable fallback if FFmpeg fails."""
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg is None:
+        return
+
+    browser_path = path.with_suffix(".browser.mp4")
+    try:
+        subprocess.run(
+            [
+                ffmpeg, "-nostdin", "-loglevel", "error", "-i", str(path),
+                "-an", "-c:v", "libx264", "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2",
+                "-pix_fmt", "yuv420p", "-threads", "2", "-movflags", "+faststart",
+                str(browser_path),
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            check=True,
+        )
+        browser_path.replace(path)
+    except (OSError, subprocess.CalledProcessError):
+        logger.warning("Browser-compatible encoding failed. Keeping the original video.")
+    finally:
+        browser_path.unlink(missing_ok=True)
 
 
 def process_video(
@@ -109,6 +142,8 @@ def process_video(
 
     if frame_number == 0:
         raise InvalidVideoError("The uploaded video contains no decodable frames.")
+
+    encode_for_browser(annotated_path)
 
     columns = [
         "frame", "drone_id", "center_x", "center_y",

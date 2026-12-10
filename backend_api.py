@@ -80,6 +80,7 @@ async def upload_video(file: UploadFile = File(...)):
 
     saved_path = UPLOAD_DIR / f"{uuid4().hex}{extension}"
     total_size = 0
+    created_upload = False
 
     try:
         if extension not in ALLOWED_EXTENSIONS:
@@ -88,6 +89,7 @@ async def upload_video(file: UploadFile = File(...)):
                 detail="Unsupported video format. Use MP4, AVI, MOV, MKV, or WebM.",
             )
         with saved_path.open("xb") as output:
+            created_upload = True
             while chunk := await file.read(1024 * 1024):
                 total_size += len(chunk)
                 if total_size > MAX_FILE_SIZE:
@@ -96,7 +98,8 @@ async def upload_video(file: UploadFile = File(...)):
         if total_size == 0:
             raise HTTPException(status_code=400, detail="The selected video is empty.")
     except BaseException:
-        saved_path.unlink(missing_ok=True)
+        if created_upload:
+            saved_path.unlink(missing_ok=True)
         raise
     finally:
         await file.close()
@@ -156,7 +159,7 @@ def process_uploaded_video(filename: str, options: AnalysisOptions | None = None
 # ==========================================
 
 @app.get("/outputs/{video_name}/{filename}")
-def get_output_file(video_name: str, filename: str):
+def get_output_file(video_name: str, filename: str, download: bool = False):
     # Restrict access to files generated in the output directory.
     if (
         Path(video_name).name != video_name
@@ -189,9 +192,10 @@ def get_output_file(video_name: str, filename: str):
         ".csv": "text/csv",
     }
 
+    inline = not download and output_path.suffix.lower() in {".mp4", ".png"}
     return FileResponse(
         path=str(output_path),
         media_type=media_types.get(output_path.suffix.lower(), "application/octet-stream"),
         filename=output_path.name,
-        content_disposition_type="inline" if output_path.suffix.lower() in {".mp4", ".png"} else "attachment",
+        content_disposition_type="inline" if inline else "attachment",
     )
