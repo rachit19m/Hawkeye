@@ -44,3 +44,36 @@ test("reset clears a pending analysis before a late result can appear", async ({
   await expect(page.getByRole("button", { name: "Start analysis" })).toBeDisabled();
   await expect(page.getByRole("alert")).toHaveCount(0);
 });
+
+test("shows the selected track's assessment and its run settings", async ({ page }) => {
+  await page.route("http://127.0.0.1:8100/upload", route => route.fulfill({
+    json: { saved_as: "tracks.mp4" },
+  }));
+  await page.route("http://127.0.0.1:8100/process/tracks.mp4", route => route.fulfill({
+    json: {
+      status: "completed",
+      frames_processed: 5,
+      analysis_options: { confidence_threshold: 0.2, persistence_frames: 4 },
+      tracks: [
+        { track_id: 1, detections: 5, assessment: "TRACK PERSISTENT" },
+        { track_id: 2, detections: 1, assessment: "SHORT TRACK" },
+      ],
+      movement_csv: "/outputs/run/movement.csv",
+    },
+  }));
+  await page.route("http://127.0.0.1:8100/outputs/run/movement.csv", route => route.fulfill({
+    contentType: "text/csv",
+    body: "frame,drone_id,center_x,center_y,width,height,confidence\n0,2,10,20,8,6,0.8\n1,1,20,20,8,6,0.9\n",
+  }));
+  await page.goto("/");
+  await page.getByRole("button", { name: "Video Analysis", exact: true }).click();
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "tracks.mp4",
+    mimeType: "video/mp4",
+    buffer: Buffer.from("fixture"),
+  });
+  await page.getByRole("button", { name: "Start analysis" }).click();
+  await expect(page.getByText("SHORT TRACK", { exact: true })).toBeVisible();
+  await expect(page.getByText("The track was detected in 1 frames against a threshold of 4.")).toBeVisible();
+  await expect(page.getByText("0.20", { exact: true })).toBeVisible();
+});

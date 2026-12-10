@@ -40,6 +40,7 @@ export type AnalysisResult = {
   videoName: string;
   processedAt: string;
   frameCount: number;
+  analysisOptions: Pick<AnalysisSettings, "confidenceThreshold" | "persistenceFrames">;
   annotatedVideoUrl?: string;
   movementCsvUrl?: string;
   trajectoryImageUrl?: string;
@@ -77,6 +78,7 @@ type BackendTrack = {
 
 type ProcessResponse = {
   status?: string;
+  analysis_options?: { confidence_threshold: number; persistence_frames: number };
   frames_processed?: number;
   detections?: number;
   tracks?: BackendTrack[];
@@ -263,7 +265,11 @@ export const analysisBackend = {
     }
 
     const timestamp = new Date().toISOString();
-    const primaryTrack = backendTracks[0];
+    const primaryTrack = backendTracks.find(track => String(track.track_id) === tracks[0]?.id);
+    const analysisOptions = {
+      confidenceThreshold: processed.analysis_options?.confidence_threshold ?? settings.confidenceThreshold,
+      persistenceFrames: processed.analysis_options?.persistence_frames ?? settings.persistenceFrames,
+    };
 
     const events: AnalysisEvent[] = backendTracks.map((track, index) => ({
       id: `${filename}-track-${track.track_id ?? index}`,
@@ -300,12 +306,13 @@ export const analysisBackend = {
       movementCsvUrl,
       trajectoryImageUrl: makeFileUrl(processed.trajectory_plot),
       tracks,
+      analysisOptions,
       assessment: primaryTrack?.assessment && typeof primaryTrack.detections === "number"
         ? {
             status: primaryTrack.assessment,
             persistent: primaryTrack.assessment.startsWith("TRACK PERSISTENT"),
             detectedFrames: primaryTrack.detections,
-            thresholdFrames: settings.persistenceFrames,
+            thresholdFrames: analysisOptions.persistenceFrames,
           }
         : undefined,
       events,
