@@ -24,3 +24,8 @@ integrity checker tests. The audit only reads files.
 
 The `legacy_split_labels` section lists missing, invalid, and orphaned label
 paths for each legacy split. It checks the split copies as stored on disk.
+
+The `duplicate_image_label_conflicts` section compares valid labels for images
+with the same Git blob. Annotation order and equivalent numeric formatting do
+not create conflicts. Each entry identifies the label paths to compare before
+export. The strict readiness gate fails when conflicts remain.

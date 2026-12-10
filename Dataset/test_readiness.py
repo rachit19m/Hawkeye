@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from Dataset.check_readiness import check_manifest_files, check_split_labels
+from Dataset.check_readiness import check_manifest_files, check_split_labels, find_label_conflicts
 
 
 class ManifestIntegrityTests(unittest.TestCase):
@@ -40,3 +40,26 @@ class ManifestIntegrityTests(unittest.TestCase):
                 "invalid": ["validation_labels/bad.txt"],
                 "orphan": ["validation_labels/orphan.txt"],
             })
+
+    def test_duplicate_image_labels_compare_box_values(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            canonical = root / "drone_training/labels/frame.txt"
+            copied = root / "drone_training/test_labels/frame.txt"
+            for path in (canonical, copied):
+                path.parent.mkdir(parents=True)
+            canonical.write_text("0 .5 .5 .1 .1\n0 .6 .5 .1 .1")
+            copied.write_text("0 0.60 .5 .1 .1\n0 .5 .5 .1 .1\n")
+            rows = [
+                {"source_path": "drone_training/images/frame.jpg", "git_blob_sha": "same"},
+                {"source_path": "drone_training/test_images/frame.jpg", "git_blob_sha": "same"},
+            ]
+            self.assertEqual(find_label_conflicts(root, rows), [])
+            copied.write_text("0 .5 .5 .2 .1\n0 .6 .5 .1 .1")
+            self.assertEqual(find_label_conflicts(root, rows), [{
+                "git_blob_sha": "same",
+                "label_paths": [
+                    "drone_training/labels/frame.txt",
+                    "drone_training/test_labels/frame.txt",
+                ],
+            }])

@@ -77,6 +77,41 @@ def check_box(text):
     )
 
 
+def read_boxes(path):
+    """Return valid boxes ordered by numeric value, or None for an invalid file."""
+    try:
+        rows = path.read_text(encoding="utf-8").strip().splitlines()
+    except (OSError, UnicodeError):
+        return None
+    if not rows or not all(check_box(row) for row in rows):
+        return None
+    return tuple(sorted(tuple(map(float, row.split())) for row in rows))
+
+
+def find_label_conflicts(root, rows):
+    """Report byte-identical images whose valid labels describe different boxes."""
+    label_folders = {f"{SOURCE_IMAGE_ROOT}/": LABEL_ROOT}
+    for folders in SPLIT_FOLDERS.values():
+        label_folders.update(folders)
+
+    by_blob = defaultdict(dict)
+    for row in rows:
+        image = PurePosixPath(row["source_path"])
+        prefix = f"{image.parent}/"
+        if prefix not in label_folders:
+            continue
+        label = Path(label_folders[prefix]) / image.with_suffix(".txt").name
+        boxes = read_boxes(root / label)
+        if boxes is not None:
+            by_blob[row["git_blob_sha"]][label.as_posix()] = boxes
+
+    return [
+        {"git_blob_sha": digest, "label_paths": sorted(labels)}
+        for digest, labels in sorted(by_blob.items())
+        if len(set(labels.values())) > 1
+    ]
+
+
 def check_split_labels(root, rows, folders):
     """Check the label files a legacy split would actually load."""
     problems = {"missing": [], "invalid": [], "orphan": []}
@@ -90,11 +125,7 @@ def check_split_labels(root, rows, folders):
         for category, names in (("missing", expected - present), ("orphan", present - expected)):
             problems[category].extend(f"{label_directory}/{name}" for name in sorted(names))
         for name in sorted(expected & present):
-            try:
-                lines = (directory / name).read_text(encoding="utf-8").strip().splitlines()
-            except (OSError, UnicodeError):
-                lines = []
-            if not lines or not all(check_box(line) for line in lines):
+            if read_boxes(directory / name) is None:
                 problems["invalid"].append(f"{label_directory}/{name}")
     return problems
 
@@ -143,9 +174,7 @@ def audit(root):
         if not label_file.is_file():
             box_audit["missing"] += 1
             continue
-        label_text = label_file.read_text(encoding="utf-8").strip()
-        label_lines = label_text.splitlines()
-        if label_lines and all(check_box(line) for line in label_lines):
+        if read_boxes(label_file) is not None:
             box_audit["valid"] += 1
         else:
             box_audit["invalid"] += 1
@@ -164,6 +193,7 @@ def audit(root):
             "shared_image_blobs": len(hashes[first] & hashes[second]),
             "shared_source_groups": sorted(groups[first] & groups[second]),
         }
+    label_conflicts = find_label_conflicts(root, rows)
     proposals = read_rows(dataset / "annotation_review.csv")
     blockers = []
     if file_errors:
@@ -180,6 +210,8 @@ def audit(root):
         blockers.append("Resolve missing or invalid canonical Drone labels.")
     if any(paths for report in split_labels.values() for paths in report.values()):
         blockers.append("Resolve missing, invalid or orphaned legacy split labels.")
+    if label_conflicts:
+        blockers.append("Resolve conflicting valid labels for byte-identical images.")
     open_proposals = sum(row["review_status"].startswith("proposed") for row in proposals)
     if open_proposals:
         blockers.append("Review the outstanding whole-object bounding box proposals.")
@@ -193,6 +225,7 @@ def audit(root):
         "open_box_proposals": open_proposals,
         "legacy_split_overlaps": overlaps,
         "legacy_split_labels": split_labels,
+        "duplicate_image_label_conflicts": label_conflicts,
         "manifest_file_errors": file_errors,
         "manifest_consistency_errors": problems,
         "dataset_readiness_blockers": blockers,
