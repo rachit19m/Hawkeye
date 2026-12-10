@@ -47,6 +47,18 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual(list(self.outputs.iterdir()), [])
 
+    def test_processing_without_options_reports_defaults(self):
+        upload = self.upload(b"example video").json()
+        with patch.object(backend_api, "process_video", return_value={"status": "completed"}) as process:
+            response = self.client.post(f"/process/{upload['saved_as']}")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["analysis_options"], {
+            "confidence_threshold": 0.10,
+            "persistence_frames": 30,
+        })
+        self.assertEqual(process.call_args.kwargs["confidence"], 0.10)
+        self.assertEqual(process.call_args.kwargs["persistence_frames"], 30)
+
     def test_processing_error_is_sanitized_and_partial_outputs_removed(self):
         upload = self.upload(b"video bytes").json()
 
@@ -80,6 +92,10 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         result = response.json()
         self.assertEqual(result["frames_processed"], 4)
+        self.assertEqual(result["analysis_options"], {
+            "confidence_threshold": 0.2,
+            "persistence_frames": 2,
+        })
         self.assertGreater(result["detections"], 0)
         self.assertIn("PERSISTENT", result["tracks"][0]["assessment"])
         self.assertTrue(self.client.get(result["movement_csv"]).text.startswith("frame,drone_id,"))
