@@ -10,10 +10,16 @@ from pathlib import Path, PurePosixPath
 
 
 CLASSES = ("Drone", "Other_Flying_Objects")
-SPLIT_PREFIXES = {
-    "train": ("drone_training/images/train/", "drone_training/train_images/"),
-    "validation": ("drone_training/images/val/",),
-    "test": ("drone_training/images/test/", "drone_training/test_images/"),
+SPLIT_FOLDERS = {
+    "train": {
+        "drone_training/images/train/": "drone_training/labels/train",
+        "drone_training/train_images/": "drone_training/train_labels",
+    },
+    "validation": {"drone_training/images/val/": "drone_training/labels/val"},
+    "test": {
+        "drone_training/images/test/": "drone_training/labels/test",
+        "drone_training/test_images/": "drone_training/test_labels",
+    },
 }
 LABEL_ROOT = "drone_training/labels"
 SOURCE_IMAGE_ROOT = "drone_training/images"
@@ -71,6 +77,28 @@ def check_box(text):
     )
 
 
+def check_split_labels(root, rows, folders):
+    """Check the label files a legacy split would actually load."""
+    problems = {"missing": [], "invalid": [], "orphan": []}
+    for image_prefix, label_directory in folders.items():
+        expected = {
+            PurePosixPath(row["source_path"]).with_suffix(".txt").name
+            for row in rows if row["source_path"].startswith(image_prefix)
+        }
+        directory = root / label_directory
+        present = {path.name for path in directory.glob("*.txt") if path.is_file()}
+        for category, names in (("missing", expected - present), ("orphan", present - expected)):
+            problems[category].extend(f"{label_directory}/{name}" for name in sorted(names))
+        for name in sorted(expected & present):
+            try:
+                lines = (directory / name).read_text(encoding="utf-8").strip().splitlines()
+            except (OSError, UnicodeError):
+                lines = []
+            if not lines or not all(check_box(line) for line in lines):
+                problems["invalid"].append(f"{label_directory}/{name}")
+    return problems
+
+
 def audit(root):
     dataset = root / "Dataset"
     rows = read_rows(dataset / "manifest.csv")
@@ -124,12 +152,14 @@ def audit(root):
 
     groups = {}
     hashes = {}
-    for split, prefixes in SPLIT_PREFIXES.items():
-        subset = [row for row in rows if row["source_path"].startswith(prefixes)]
+    split_labels = {}
+    for split, folders in SPLIT_FOLDERS.items():
+        subset = [row for row in rows if row["source_path"].startswith(tuple(folders))]
+        split_labels[split] = check_split_labels(root, subset, folders)
         groups[split] = {row["source_group"] for row in subset if row["source_group"]}
         hashes[split] = {row["git_blob_sha"] for row in subset}
     overlaps = {}
-    for first, second in combinations(SPLIT_PREFIXES, 2):
+    for first, second in combinations(SPLIT_FOLDERS, 2):
         overlaps[f"{first}/{second}"] = {
             "shared_image_blobs": len(hashes[first] & hashes[second]),
             "shared_source_groups": sorted(groups[first] & groups[second]),
@@ -142,12 +172,14 @@ def audit(root):
         blockers.append("Resolve manifest consistency errors.")
     if any(not class_counts[label] for label in CLASSES):
         blockers.append("Verify examples of both classes in the repository manifest.")
-    if any(source_counts[label] < len(SPLIT_PREFIXES) for label in CLASSES):
+    if any(source_counts[label] < len(SPLIT_FOLDERS) for label in CLASSES):
         blockers.append("Verify enough independent source groups to populate all three splits.")
     if any(item["shared_image_blobs"] or item["shared_source_groups"] for item in overlaps.values()):
         blockers.append("Replace the overlapping legacy splits with source-disjoint splits.")
     if box_audit["missing"] or box_audit["invalid"]:
         blockers.append("Resolve missing or invalid canonical Drone labels.")
+    if any(paths for report in split_labels.values() for paths in report.values()):
+        blockers.append("Resolve missing, invalid or orphaned legacy split labels.")
     open_proposals = sum(row["review_status"].startswith("proposed") for row in proposals)
     if open_proposals:
         blockers.append("Review the outstanding whole-object bounding box proposals.")
@@ -160,6 +192,7 @@ def audit(root):
         "original_drone_box_geometry": dict(box_audit),
         "open_box_proposals": open_proposals,
         "legacy_split_overlaps": overlaps,
+        "legacy_split_labels": split_labels,
         "manifest_file_errors": file_errors,
         "manifest_consistency_errors": problems,
         "dataset_readiness_blockers": blockers,

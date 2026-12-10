@@ -21,3 +21,6 @@ readiness. Exit status 1 signals file or manifest errors. Add `--require-ready`
 to make class coverage, source overlap, and unresolved annotation blockers fail
 the command too. Use `python -m unittest Dataset.test_readiness -v` to run the
 integrity checker tests. The audit only reads files.
+
+The `legacy_split_labels` section lists missing, invalid, and orphaned label
+paths for each legacy split. It checks the split copies as stored on disk.

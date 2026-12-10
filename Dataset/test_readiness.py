@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from Dataset.check_readiness import check_manifest_files
+from Dataset.check_readiness import check_manifest_files, check_split_labels
 
 
 class ManifestIntegrityTests(unittest.TestCase):
@@ -25,3 +25,18 @@ class ManifestIntegrityTests(unittest.TestCase):
                 "missing.jpg: duplicate inventory path",
                 "../outside.jpg: expected a repository-relative path",
             ])
+
+    def test_checks_copied_split_labels(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            labels = root / "validation_labels"
+            labels.mkdir()
+            (labels / "ok.txt").write_text("0 0.5 0.5 0.2 0.2")
+            (labels / "bad.txt").write_text("0 0.5 0.5 -0.2 0.2")
+            (labels / "orphan.txt").write_text("0 0.5 0.5 0.2 0.2")
+            rows = [{"source_path": f"validation/{name}.jpg"} for name in ("ok", "bad", "missing")]
+            self.assertEqual(check_split_labels(root, rows, {"validation/": "validation_labels"}), {
+                "missing": ["validation_labels/missing.txt"],
+                "invalid": ["validation_labels/bad.txt"],
+                "orphan": ["validation_labels/orphan.txt"],
+            })
