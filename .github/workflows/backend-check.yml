@@ -1,0 +1,25 @@
+name: Backend checks
+on:
+  pull_request:
+  push:
+    branches: [main, hawkeye/api-reliability]
+permissions:
+  contents: read
+jobs:
+  api:
+    runs-on: ubuntu-24.04
+    env:
+      OMP_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - run: sudo apt-get update && sudo apt-get install -y libgl1 ffmpeg
+      - run: python -m pip install --index-url https://download.pytorch.org/whl/cpu -r requirements-pytorch-cpu.txt
+      - run: python -m pip install -r requirements-test.txt && python -m pip check
+      - run: python -m unittest discover -s tests -v
+        env:
+          YOLO_CONFIG_DIR: ${{ runner.temp }}
