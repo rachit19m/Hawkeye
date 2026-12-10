@@ -1,11 +1,10 @@
 
-import csv
 from pathlib import Path
 
 import cv2
 import matplotlib
 matplotlib.use("Agg")
-import matplotlib.pyplot as plt
+from matplotlib.figure import Figure
 import pandas as pd
 import numpy as np
 from ultralytics import YOLO
@@ -16,7 +15,17 @@ MODEL_PATH = PROJECT_DIR / "runs" / "detect" / "train-2" / "weights" / "best.pt"
 TRACKER_PATH = PROJECT_DIR / "hawkeye_botsort.yaml"
 
 
-def process_video(video_path: str) -> dict:
+class InvalidVideoError(ValueError):
+    """An input video cannot be decoded."""
+
+
+def process_video(
+    video_path: str,
+    *,
+    output_dir: Path | None = None,
+    confidence: float = 0.10,
+    persistence_frames: int = 30,
+) -> dict:
     video_path = Path(video_path).resolve()
 
     if not video_path.is_file():
@@ -29,7 +38,7 @@ def process_video(video_path: str) -> dict:
         raise FileNotFoundError(f"Tracker config not found: {TRACKER_PATH}")
 
     base_name = video_path.stem
-    output_dir = PROJECT_DIR / "outputs" / base_name
+    output_dir = output_dir or PROJECT_DIR / "outputs" / base_name
     output_dir.mkdir(parents=True, exist_ok=True)
 
     csv_path = output_dir / f"{base_name}_botsort_movement.csv"
@@ -40,7 +49,8 @@ def process_video(video_path: str) -> dict:
 
     cap = cv2.VideoCapture(str(video_path))
     if not cap.isOpened():
-        raise ValueError("OpenCV could not open the uploaded video.")
+        cap.release()
+        raise InvalidVideoError("The uploaded video could not be opened.")
 
     fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
     width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
@@ -65,7 +75,7 @@ def process_video(video_path: str) -> dict:
             source=str(video_path),
             stream=True,
             tracker=str(TRACKER_PATH),
-            conf=0.10,
+            conf=confidence,
             persist=True,
             verbose=False,
         )
@@ -97,6 +107,9 @@ def process_video(video_path: str) -> dict:
     finally:
         writer.release()
 
+    if frame_number == 0:
+        raise InvalidVideoError("The uploaded video contains no decodable frames.")
+
     columns = [
         "frame", "drone_id", "center_x", "center_y",
         "width", "height", "confidence",
@@ -118,9 +131,10 @@ def process_video(video_path: str) -> dict:
 
     data = data.sort_values(["drone_id", "frame"]).copy()
 
-    plt.figure(figsize=(11, 7))
+    figure = Figure(figsize=(11, 7))
+    axes = figure.subplots()
     for track_id, track in data.groupby("drone_id"):
-        plt.plot(
+        axes.plot(
             track["center_x"],
             track["center_y"],
             marker=".",
@@ -128,18 +142,17 @@ def process_video(video_path: str) -> dict:
             linewidth=1.5,
             label=f"ID {track_id}",
         )
-        plt.scatter(track["center_x"].iloc[0], track["center_y"].iloc[0], marker="o")
-        plt.scatter(track["center_x"].iloc[-1], track["center_y"].iloc[-1], marker="x")
+        axes.scatter(track["center_x"].iloc[0], track["center_y"].iloc[0], marker="o")
+        axes.scatter(track["center_x"].iloc[-1], track["center_y"].iloc[-1], marker="x")
 
-    plt.title(f"Hawkeye Trajectory - {base_name}")
-    plt.xlabel("Image X coordinate (pixels)")
-    plt.ylabel("Image Y coordinate (pixels)")
-    plt.gca().invert_yaxis()
-    plt.grid(True, alpha=0.3)
-    plt.legend()
-    plt.tight_layout()
-    plt.savefig(graph_path, dpi=160)
-    plt.close()
+    axes.set_title(f"Hawkeye Trajectory - {base_name}")
+    axes.set_xlabel("Image X coordinate (pixels)")
+    axes.set_ylabel("Image Y coordinate (pixels)")
+    axes.invert_yaxis()
+    axes.grid(True, alpha=0.3)
+    axes.legend()
+    figure.tight_layout()
+    figure.savefig(graph_path, dpi=160)
 
     data["dx"] = data.groupby("drone_id")["center_x"].diff()
     data["dy"] = data.groupby("drone_id")["center_y"].diff()
@@ -157,7 +170,7 @@ def process_video(video_path: str) -> dict:
             ),
             "assessment": (
                 "TRACK PERSISTENT - CONTINUE MONITORING"
-                if len(track) >= 30
+                if len(track) >= persistence_frames
                 else "SHORT TRACK - INSUFFICIENT EVIDENCE"
             ),
         })

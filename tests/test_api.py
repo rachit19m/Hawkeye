@@ -1,0 +1,88 @@
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import cv2
+from fastapi.testclient import TestClient
+
+import backend_api
+
+
+class ApiTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.uploads = self.root / "uploads"
+        self.outputs = self.root / "outputs"
+        self.uploads.mkdir()
+        self.outputs.mkdir()
+        self.enterContext(patch.multiple(backend_api, UPLOAD_DIR=self.uploads, OUTPUT_DIR=self.outputs))
+        self.client = self.enterContext(TestClient(backend_api.app))
+
+    def upload(self, data, name="test.mp4"):
+        return self.client.post("/upload", files={"file": (name, data)})
+
+    def test_upload_rejections_leave_no_files(self):
+        self.assertEqual(self.upload(b"").status_code, 400)
+        self.assertEqual(self.upload(b"abc", "bad.txt").status_code, 400)
+        with patch.object(backend_api, "MAX_FILE_SIZE", 2):
+            self.assertEqual(self.upload(b"abc").status_code, 413)
+        self.assertEqual(list(self.uploads.iterdir()), [])
+
+    def test_invalid_settings_and_media(self):
+        upload = self.upload(b"not a video").json()
+        url = f"/process/{upload['saved_as']}"
+        for options in (
+            {"confidence_threshold": 0.01},
+            {"confidence_threshold": 1.1},
+            {"persistence_frames": 1.5},
+        ):
+            with self.subTest(options=options):
+                self.assertEqual(self.client.post(url, json=options).status_code, 422)
+        response = self.client.post(url)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(list(self.outputs.iterdir()), [])
+
+    def test_processing_error_is_sanitized_and_partial_outputs_removed(self):
+        upload = self.upload(b"video bytes").json()
+
+        def fail(_, *, output_dir, **options):
+            output_dir.mkdir()
+            (output_dir / "partial.csv").touch()
+            raise RuntimeError("internal error details")
+
+        with patch.object(backend_api, "process_video", side_effect=fail):
+            with self.assertLogs("backend_api", level="ERROR"):
+                response = self.client.post(f"/process/{upload['saved_as']}")
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(response.json(), {"detail": "Video processing failed."})
+        self.assertEqual(list(self.outputs.iterdir()), [])
+
+    def test_real_upload_processing_and_playback_range(self):
+        video = self.root / "fixture.mp4"
+        frame = cv2.imread("drone_training/images/frame_0000.jpg")
+        self.assertIsNotNone(frame)
+        writer = cv2.VideoWriter(str(video), cv2.VideoWriter_fourcc(*"mp4v"), 10, frame.shape[1::-1])
+        self.assertTrue(writer.isOpened())
+        try:
+            for index in range(4):
+                writer.write(cv2.imread(f"drone_training/images/frame_{index:04d}.jpg"))
+        finally:
+            writer.release()
+        upload = self.upload(video.read_bytes())
+        self.assertEqual(upload.status_code, 200)
+        url = f"/process/{upload.json()['saved_as']}"
+        response = self.client.post(url, json={"confidence_threshold": 0.2, "persistence_frames": 2})
+        self.assertEqual(response.status_code, 200, response.text)
+        result = response.json()
+        self.assertEqual(result["frames_processed"], 4)
+        self.assertGreater(result["detections"], 0)
+        self.assertIn("PERSISTENT", result["tracks"][0]["assessment"])
+        self.assertTrue(self.client.get(result["movement_csv"]).text.startswith("frame,drone_id,"))
+        self.assertEqual(self.client.get(result["trajectory_plot"]).headers["content-type"], "image/png")
+        video_range = self.client.get(result["annotated_video"], headers={"Range": "bytes=0-15"})
+        self.assertEqual(video_range.status_code, 206)
+        self.assertTrue(video_range.headers["content-disposition"].startswith("inline"))
+        self.assertEqual(len(video_range.content), 16)

@@ -1,13 +1,18 @@
 
 from pathlib import Path
 from uuid import uuid4
-import traceback
+import logging
+import shutil
+
+from pydantic import BaseModel, Field
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 
-from hawkeye_processor import process_video
+from hawkeye_processor import InvalidVideoError, process_video
+
+logger = logging.getLogger(__name__)
 
 
 # ==========================================
@@ -70,40 +75,29 @@ def health():
 
 @app.post("/upload")
 async def upload_video(file: UploadFile = File(...)):
-    original_name = Path(file.filename or "").name
+    original_name = Path((file.filename or "").replace(chr(92), "/")).name
     extension = Path(original_name).suffix.lower()
-
-    if not original_name or extension not in ALLOWED_EXTENSIONS:
-        raise HTTPException(
-            status_code=400,
-            detail="Unsupported video format. Use MP4, AVI, MOV, MKV, or WebM.",
-        )
 
     saved_path = UPLOAD_DIR / f"{uuid4().hex}{extension}"
     total_size = 0
 
     try:
-        with saved_path.open("wb") as output:
-            while True:
-                chunk = await file.read(1024 * 1024)
-
-                if not chunk:
-                    break
-
+        if extension not in ALLOWED_EXTENSIONS:
+            raise HTTPException(
+                status_code=400,
+                detail="Unsupported video format. Use MP4, AVI, MOV, MKV, or WebM.",
+            )
+        with saved_path.open("xb") as output:
+            while chunk := await file.read(1024 * 1024):
                 total_size += len(chunk)
-
                 if total_size > MAX_FILE_SIZE:
-                    raise HTTPException(
-                        status_code=413,
-                        detail="Video exceeds the 500 MB limit.",
-                    )
-
+                    raise HTTPException(status_code=413, detail="Video exceeds the upload limit.")
                 output.write(chunk)
-
-    except Exception:
+        if total_size == 0:
+            raise HTTPException(status_code=400, detail="The selected video is empty.")
+    except BaseException:
         saved_path.unlink(missing_ok=True)
         raise
-
     finally:
         await file.close()
 
@@ -119,45 +113,42 @@ async def upload_video(file: UploadFile = File(...)):
 # RUN YOLO + BOT-SORT
 # ==========================================
 
+class AnalysisOptions(BaseModel):
+    confidence_threshold: float = Field(default=0.10, ge=0.10, le=0.95)
+    persistence_frames: int = Field(default=30, gt=0, strict=True)
+
+
 @app.post("/process/{filename}")
-def process_uploaded_video(filename: str):
-    # Accept only a stored filename, not an arbitrary filesystem path.
+def process_uploaded_video(filename: str, options: AnalysisOptions | None = None):
     if Path(filename).name != filename or filename in {".", ".."}:
-        raise HTTPException(
-            status_code=400,
-            detail="Invalid filename.",
-        )
+        raise HTTPException(status_code=400, detail="Invalid filename.")
 
     video_path = UPLOAD_DIR / filename
-
     if not video_path.is_file():
-        raise HTTPException(
-            status_code=404,
-            detail="Uploaded video not found. Upload it first.",
-        )
+        raise HTTPException(status_code=404, detail="Uploaded video not found. Upload it first.")
 
+    # A processing attempt owns its output directory, including retries.
+    output_dir = OUTPUT_DIR / uuid4().hex
+    options = options or AnalysisOptions()
     try:
-        result = process_video(str(video_path))
-        return result
-
-    except FileNotFoundError as exc:
-        raise HTTPException(
-            status_code=500,
-            detail=str(exc),
-        ) from exc
-
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=400,
-            detail=str(exc),
-        ) from exc
-
+        result = process_video(
+            str(video_path),
+            output_dir=output_dir,
+            confidence=options.confidence_threshold,
+            persistence_frames=options.persistence_frames,
+        )
+    except InvalidVideoError as exc:
+        shutil.rmtree(output_dir, ignore_errors=True)
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
-        traceback.print_exc()
-        raise HTTPException(
-            status_code=500,
-            detail=f"Video processing failed: {exc}",
-        ) from exc
+        shutil.rmtree(output_dir, ignore_errors=True)
+        logger.exception("Processing failed for %s", filename)
+        raise HTTPException(status_code=500, detail="Video processing failed.") from exc
+
+    for field in ("annotated_video", "movement_csv", "trajectory_plot"):
+        if result.get(field):
+            result[field] = f"/outputs/{output_dir.name}/{Path(result[field]).name}"
+    return result
 
 
 # ==========================================
@@ -182,7 +173,9 @@ def get_output_file(video_name: str, filename: str):
     except ValueError as exc:
         raise HTTPException(status_code=400, detail="Invalid output path.") from exc
 
-    output_path = output_dir / filename
+    output_path = (output_dir / filename).resolve()
+    if output_path.parent != output_dir:
+        raise HTTPException(status_code=404, detail="Output file not found.")
 
     if not output_path.is_file():
         raise HTTPException(
@@ -200,4 +193,5 @@ def get_output_file(video_name: str, filename: str):
         path=str(output_path),
         media_type=media_types.get(output_path.suffix.lower(), "application/octet-stream"),
         filename=output_path.name,
+        content_disposition_type="inline" if output_path.suffix.lower() in {".mp4", ".png"} else "attachment",
     )
