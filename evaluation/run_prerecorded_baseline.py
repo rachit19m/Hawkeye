@@ -76,7 +76,12 @@ def run_case(directory, blank_frames):
     before_ids = matching_ids(annotated_box(BEFORE, width, height), observations[BEFORE], MINIMUM_IOU)
     after_ids = matching_ids(annotated_box(AFTER, width, height), observations[after_frame], MINIMUM_IOU)
     return {
+        "clip_sha256": sha256(clip),
         "blank_frames": blank_frames,
+        "blank_seconds": blank_frames / FPS,
+        "detections_during_blank": sum(
+            len(observations[frame]) for frame in range(AFTER, after_frame)
+        ),
         "frames_processed": result["frames_processed"],
         "before_video_frame": BEFORE,
         "after_video_frame": after_frame,
@@ -96,14 +101,21 @@ def sha256(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--report", type=Path, help="Write standalone JSON evidence to this file.")
+    parser.add_argument(
+        "--gap-frames", type=int, nargs="+", default=[0, 15],
+        help="One or more synthetic blackout lengths, in frames (default: 0 15).",
+    )
     arguments = parser.parse_args()
+    if any(gap < 0 for gap in arguments.gap_frames):
+        parser.error("--gap-frames requires nonnegative lengths")
     with tempfile.TemporaryDirectory(prefix="hawkeye-identity-") as directory:
-        results = [run_case(Path(directory), gap) for gap in (0, 15)]
+        results = [run_case(Path(directory), gap) for gap in dict.fromkeys(arguments.gap_frames)]
 
     if arguments.report is None:
         print(json.dumps(results, indent=2))
         return
     report = {
+        "protocol_version": 1,
         "model_sha256": sha256(hawkeye_processor.MODEL_PATH),
         "tracker_sha256": sha256(hawkeye_processor.TRACKER_PATH),
         "dependencies": {
