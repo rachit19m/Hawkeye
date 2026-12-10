@@ -1,22 +1,22 @@
 # Hawkeye backend setup
 
-Run commands from the repository root. Python 3.13 was used in the original development environment; dependency resolution on a fresh machine has not yet been verified.
+The verified baseline is Linux x86-64, Python 3.12 and CPU PyTorch. Run these commands from the repository root.
 
-```powershell
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -m pip check
-.\.venv\Scripts\python.exe -m uvicorn backend_api:app --host 127.0.0.1 --port 8000
+```sh
+python3.12 -m venv .venv
+.venv/bin/python -m pip install --index-url https://download.pytorch.org/whl/cpu -r requirements-pytorch-cpu.txt
+.venv/bin/python -m pip install -r requirements-test.txt
+.venv/bin/python -m pip check
+OMP_NUM_THREADS=2 .venv/bin/python -m unittest discover -s tests -v
+.venv/bin/python -m uvicorn backend_api:app --host 127.0.0.1 --port 8100
 ```
 
-On Linux/macOS, use `.venv/bin/python` instead of `.\.venv\Scripts\python.exe`.
+The API uses the bundled checkpoint and tracker settings. OpenCV on Linux requires the desktop library `libgl1`. Install FFmpeg with `libx264` for browser-compatible
+H.264 playback. If FFmpeg is unavailable, the original annotated MP4 remains
+available for download. The test suite accepts invalid input and performs a real CPU inference run with a tiny clip made from checked-in frames. It also verifies the generated output URLs and byte-range video responses.
 
-## Smoke checks
+GET `/health` should return `{"ok":true}`. Use the OpenAPI documentation at `/docs` to upload a short prerecorded file and process the returned `saved_as` with POST `/process/{filename}`. The optional JSON body accepts `confidence_threshold` (0.10–0.95) and `persistence_frames` (a positive integer). Calling without a body preserves the existing 0.10 and 30-frame defaults. The response includes the effective values in `analysis_options`. Artifact paths are relative to the API origin.
 
-- Open http://127.0.0.1:8000/health and expect `{"ok":true}`.
-- Open http://127.0.0.1:8000/docs and confirm the upload, process and output endpoints are listed.
-- Confirm `runs/detect/train-2/weights/best.pt` and `hawkeye_botsort.yaml` exist before processing a video.
-- Upload a short test video, use the returned `saved_as` filename with the process endpoint, and verify the CSV and annotated video are generated.
-- Record the actual results, including any browser playback problems. A healthy API does not prove inference or tracking works.
-
-The dependency list is intentionally not a version lock. After successful installation and end-to-end testing, record the tested Python and dependency versions. GPU-specific PyTorch installations may require platform-specific setup.
+Each Uvicorn process analyzes one video at a time. A concurrent processing request
+receives HTTP 503 and `Retry-After: 10`. Retry with the same `saved_as` value.
+Use a single worker for the documented CPU installation.
