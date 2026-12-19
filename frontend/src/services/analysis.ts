@@ -62,6 +62,7 @@ export type AnalysisRequest = {
   video: File;
   settings: AnalysisSettings;
   signal?: AbortSignal;
+  onProgress?: (percent: number) => void;
   onStage?: (stage: AnalysisStage) => void;
   previousUpload?: UploadResponse;
 };
@@ -147,19 +148,19 @@ export const analysisBackend = {
   isConfigured: Boolean(apiBaseUrl),
   label: apiBaseUrl
     ? "Python backend configured"
-    : "Python backend API not connected",
+    : "On-device analysis",
 
   async submit({
     video,
     settings,
     signal,
     onStage,
+    onProgress,
     previousUpload,
   }: AnalysisRequest): Promise<AnalysisResult> {
     if (!apiBaseUrl) {
-      throw new Error(
-        "Analysis API is not configured. Set VITE_ANALYSIS_API_URL in frontend/.env."
-      );
+      const {webAnalysis} = await import("./webAnalysis");
+      return webAnalysis({video, settings, signal, onStage, onProgress});
     }
 
     let uploaded = previousUpload;

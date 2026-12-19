@@ -103,3 +103,21 @@ BoT-SORT. This reduces duplicate boxes but can suppress close objects.
 The historical table was collected before this change. A raw ID retained
 by the tracker is not a successful relink. Only a changed raw ID mapped to
 the earlier ID demonstrates that the appearance pass intervened.
+
+## Browser deployment
+
+When VITE_ANALYSIS_API_URL is unset, Start analysis processes the file locally
+with WebCodecs, MediaBunny and ONNX Runtime Web. Use a short H.264 MP4 in
+desktop Chromium. Input codec support and VP8 export depend on the browser.
+Results are temporary. Keep the tab open and save the CSV before resetting.
+If video encoding is unavailable the measurements can still be reviewed.
+
+The public model is exported from runs/detect/train-2/weights/best.pt with
+Ultralytics 8.3.228, ONNX 1.17 and opset 17 at 640 pixels (simplify=False).
+It uses RGB letterboxing. Same-frame suppression uses IoU 0.55. Raw browser
+tracks use greedy overlap above 0.2 with a maximum 0.45 second gap. This is
+different from Python BoT-SORT. Browser Re-ID compares endpoint crops using
+the same appearance and uniqueness rules, on the letterboxed input and with
+video timestamps. The browser exports source image coordinates, raw IDs and
+estimated IDs. The optional WebM is silent and scaled to 1280 px maximum.
+Results and timings from the Python baseline do not transfer to the browser.
