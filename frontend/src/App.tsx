@@ -356,7 +356,7 @@ function VideoAnalysis({ video, status, result, settings, onSelectVideo, onReset
         <CardHeader title={showingAnnotated ? "Annotated result" : "Source video"} eyebrow="PRERECORDED VIDEO" action={<Badge tone={result ? "good" : video ? "warn" : "neutral"}>{result ? "Processed" : video ? "Not analyzed" : "Empty"}</Badge>}/>
         {previewSource ? <div className="source-video-wrap">
             {failedPreview === previewSource
-              ? <p role="status">This browser could not play the video. {showingAnnotated ? "Download it to open in a media player." : result ? "Try the annotated result to view the processed clip." : "You can still submit it for analysis."}</p>
+              ? <div><p role="status">This browser could not play the video. {showingAnnotated ? "Download it to open in a media player." : result ? "Try the annotated result to view the processed clip." : "You can still submit it for analysis."}</p><Button variant="secondary" onClick={() => setFailedPreview(null)}>Retry playback</Button></div>
               : <video key={previewSource} className="source-video" src={previewSource} controls playsInline preload="metadata"
                   aria-label={showingAnnotated ? "Annotated analysis video" : "Selected source video"}
                   onError={() => setFailedPreview(previewSource)}
@@ -542,6 +542,7 @@ function App() {
     const controller = new AbortController();
     activeAnalysis.current = controller;
     setRequestError(null);
+    setAnalysisStage("uploading");
     setAnalysisStatus("processing");
     setAnalysisResult(null);
     const previousUpload = retryUpload.current;
