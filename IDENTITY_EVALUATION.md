@@ -40,3 +40,19 @@ These are five trials on one known object in the bundled training-source
 sequence, using the bundled BoT-SORT configuration and CPU PyTorch. The blackout runs logged warnings about insufficient matching points and still decoded all frames. No detections were reported during the black intervals. The report includes a hash of each encoded clip and the number of detections during its blackout. Treat the blackout as a synthetic visibility loss.
 Natural occlusion, genuine exits and returns, and similar-looking objects
 still need independently labeled clips.
+
+## Interpretation and reporting limitations
+
+The table above is a historical experiment record, not a new execution or
+an independent benchmark. All five trials reuse one training-source object;
+they are not five independent observations. Do not convert these outcomes
+into a population-level identity retention rate or claim real-world
+performance. Artificial blackouts do not establish performance under natural
+occlusion. Session-local identifiers do not establish physical identity,
+intent, payload, or threat. The prototype is not validated for operational
+decisions.
+
+In academic reports, label dashboard demonstration values as illustrative
+and keep them separate from recorded experimental measurements. Cite the
+repository revision and experiment report when available, and disclose
+missing provenance or execution metadata rather than reconstructing it.
