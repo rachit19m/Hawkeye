@@ -1,3 +1,4 @@
+import { reviewGroups, possibleReturns, type Links } from "./returnReview";
 import Parcel from "./Parcel";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -146,19 +147,21 @@ function Metric({ label, value, detail, tone = "default" }: { label: string; val
   return <Card className="metric"><div className="metric-label">{label}</div><div className={`metric-value ${tone}`}>{value}</div><div className="metric-detail">{detail}</div></Card>;
 }
 
-function TrajectoryChart({ compact = false, points }: { compact?: boolean; points?: DetectionPoint[] }) {
-  const plottedPoints = points && points.length > 1 ? (() => {
+function TrajectoryChart({ compact = false, points }: { compact?: boolean; points?: (DetectionPoint & {rawId?: string})[] }) {
+  const plottedPoints = points && points.length ? (() => {
     const xs = points.map(point => point.x);
     const ys = points.map(point => point.y);
     const minX = Math.min(...xs);
     const maxX = Math.max(...xs);
     const minY = Math.min(...ys);
     const maxY = Math.max(...ys);
-    return points.map(point => {
+    return points.map((point, i) => {
       const x = 48 + ((point.x - minX) / Math.max(maxX - minX, 1)) * 629;
       const y = 28 + ((point.y - minY) / Math.max(maxY - minY, 1)) * 197;
-      return `${x.toFixed(1)},${y.toFixed(1)}`;
-    }).join(" ");
+      const prev = points[i-1];
+      const connected = prev && point.frame === prev.frame + 1 && prev.rawId === point.rawId;
+      return {x, y, connected};
+    });
   })() : null;
   return <div className={`chart ${compact ? "compact" : ""}`}>
     <div className="y-label">Y position (px)</div>
@@ -166,7 +169,10 @@ function TrajectoryChart({ compact = false, points }: { compact?: boolean; point
       <defs><linearGradient id="area" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="var(--cyan)" stopOpacity=".2"/><stop offset="100%" stopColor="var(--cyan)" stopOpacity="0"/></linearGradient></defs>
       {[25,75,125,175,225].map(y => <line key={y} x1="45" x2="680" y1={y} y2={y} className="grid-line"/>)}
       {[45,170,295,420,545,680].map(x => <line key={x} x1={x} x2={x} y1="20" y2="230" className="grid-line"/>)}
-      {plottedPoints ? <polyline points={plottedPoints} className="chart-line"/> : <>
+      {plottedPoints ? <g>
+        <path className="chart-line" d={plottedPoints.map(p => (p.connected ? "L" : "M") + p.x + " " + p.y).join(" ")}/>
+        {plottedPoints.map((p,i) => !p.connected && <circle key={i} cx={p.x} cy={p.y} r="4" className="chart-point"/>)}
+      </g> : points ? null : <>
         <path d="M48 198 C90 203, 115 184, 147 177 S202 167,235 139 S281 130,315 112 S370 88,408 94 S467 75,500 62 S555 57,585 42 S638 38,677 28 L677 230 L48 230Z" fill="url(#area)"/>
         <path d="M48 198 C90 203, 115 184, 147 177 S202 167,235 139 S281 130,315 112 S370 88,408 94 S467 75,500 62 S555 57,585 42 S638 38,677 28" className="chart-line"/>
         {[["48","198"],["147","177"],["235","139"],["315","112"],["408","94"],["500","62"],["585","42"],["677","28"]].map(([x,y],i) => <circle key={i} cx={x} cy={y} r="4" className="chart-point"/>)}
@@ -377,16 +383,23 @@ function VideoAnalysis({ video, status, result, settings, onSelectVideo, onReset
   </div>;
 }
 
-function Trajectory({ result }: { result: AnalysisResult | null }) {
+function Trajectory({ result, links, setLinks }: {
+  result: AnalysisResult | null; links: Links; setLinks: (value: Links) => void;
+}) {
   const [view, setView] = useState<"trajectory" | "detections">("trajectory");
   const [selectedTrackId, setSelectedTrackId] = useState("");
   const [highlightFrame, setHighlightFrame] = useState<number | null>(null);
-  useEffect(() => {
-    if (result?.tracks.length && !result.tracks.some(track => track.id === selectedTrackId)) setSelectedTrackId(result.tracks[0].id);
-  }, [result, selectedTrackId]);
-  const track = result?.tracks.find(item => item.id === selectedTrackId) ?? result?.tracks[0];
+  const [candidate, setCandidate] = useState("");
+  const groups = useMemo(() => reviewGroups(result?.tracks ?? [], links), [result, links]);
+  const track = groups.find(item => item.id === selectedTrackId) ?? groups[0];
   const points = track?.detections ?? [];
-  const movements = points.slice(1).map((point, index) => ({ from: points[index].frame, to: point.frame, distance: Math.hypot(point.x - points[index].x, point.y - points[index].y) }));
+  const returns = track ? possibleReturns(track, groups) : [];
+  const match = returns.find(item => item.next.id === candidate);
+  const movements = points.slice(1).flatMap((point, index) => {
+    const prev = points[index];
+    if (point.frame !== prev.frame + 1 || point.rawId !== prev.rawId) return [];
+    return [{ from: prev.frame, to: point.frame, distance: Math.hypot(point.x - prev.x, point.y - prev.y) }];
+  });
   const sortedMovement = [...movements].sort((a,b) => a.distance - b.distance);
   const averageMovement = movements.length ? movements.reduce((sum,item) => sum + item.distance, 0) / movements.length : null;
   const medianMovement = sortedMovement.length ? sortedMovement[Math.floor(sortedMovement.length / 2)].distance : null;
@@ -395,7 +408,7 @@ function Trajectory({ result }: { result: AnalysisResult | null }) {
   const largeMovements = [...movements].sort((a,b) => b.distance - a.distance).slice(0,3);
   const exportCsv = () => {
     if (!points.length) return;
-    const rows = ["frame,x,y,width,height,confidence", ...points.map(point => [point.frame,point.x,point.y,point.width ?? "",point.height ?? "",point.confidence].join(","))];
+    const rows = ["frame,x,y,width,height,confidence,raw_track_id,review_id", ...points.map(point => [point.frame,point.x,point.y,point.width ?? "",point.height ?? "",point.confidence,point.rawId,track?.id].join(","))];
     const url = URL.createObjectURL(new Blob([rows.join("\n")], { type: "text/csv" }));
     const link = document.createElement("a");
     link.href = url;
@@ -404,13 +417,35 @@ function Trajectory({ result }: { result: AnalysisResult | null }) {
     URL.revokeObjectURL(url);
   };
   return <div className="content">
-    <div className="section-lead"><div><Badge tone={track ? "good" : "info"}>{track ? "Backend result" : "Demonstration data"}</Badge><div className="section-title">{track ? `Track ${track.id}` : "Tracking & trajectory"}</div><p>{track ? `Coordinate data from ${result?.videoName}.` : "No backend analysis result is loaded. The chart below is a labelled demonstration from the single test video."}</p></div><div className="trajectory-actions">{result && result.tracks.length > 1 && <select value={track?.id} onChange={event => setSelectedTrackId(event.target.value)} aria-label="Select track">{result.tracks.map(item => <option key={item.id} value={item.id}>Track {item.id}</option>)}</select>}<div className="view-switch"><button className={view === "trajectory" ? "active" : ""} onClick={() => setView("trajectory")}>Trajectory</button><button className={view === "detections" ? "active" : ""} onClick={() => setView("detections")}>Frame detections</button></div></div></div>
+    <div className="section-lead"><div><Badge tone={track ? "good" : "info"}>{track ? "Backend result" : "Demonstration data"}</Badge><div className="section-title">{track ? `Track ${track.id}` : "Tracking & trajectory"}</div><p>{track ? `Coordinate data from ${result?.videoName}.` : "No backend analysis result is loaded. The chart below is a labelled demonstration from the single test video."}</p></div><div className="trajectory-actions">{groups.length > 1 && <select value={track?.id} onChange={event => {setSelectedTrackId(event.target.value); setCandidate(""); setHighlightFrame(null)}} aria-label="Select track">{groups.map(item => <option key={item.id} value={item.id}>Track {item.id}</option>)}</select>}<div className="view-switch"><button className={view === "trajectory" ? "active" : ""} onClick={() => setView("trajectory")}>Trajectory</button><button className={view === "detections" ? "active" : ""} onClick={() => setView("detections")}>Frame detections</button></div></div></div>
+    {track && points.length > 0 && <Card>
+      <CardHeader title="Return review" eyebrow={`REVIEW ID ${track.id} · RAW TRACKS ${track.parts.map(p => p.id).join(", ")}`}/>
+      <p>Last seen at frame {points.at(-1)?.frame}. Compare the video before linking a later track. Similar size and position cannot prove identity. Links last until reset, a new run or reload.</p>
+      {returns.length ? <div className="trajectory-actions" style={{flexWrap:"wrap",marginTop:12}}>
+        <select aria-label="Possible return" style={{maxWidth:"100%"}} value={candidate} onChange={e => setCandidate(e.target.value)}>
+          <option value="">Review a later track</option>
+          {returns.map(r => <option key={r.next.id} value={r.next.id}>Track {r.next.id} · frame {r.frame}{r.nearby ? " · nearby, similar size" : ""}</option>)}
+        </select>
+        {match && <span>{match.gap} missing frames · {match.distance.toFixed(1)} px apart</span>}
+        <Button disabled={!match} onClick={() => {
+          if (!match) return;
+          const updated = new Map(links);
+          for (const part of match.next.parts) updated.set(part.id, track.id);
+          setLinks(updated); setCandidate("");
+        }}>Link under ID {track.id}</Button>
+      </div> : <p>No later non-overlapping track available.</p>}
+      {track.parts.length > 1 && <Button variant="secondary" onClick={() => {
+        const updated = new Map(links);
+        for (const part of track.parts) updated.delete(part.id);
+        setLinks(updated); setCandidate("");
+      }}>Separate linked tracks</Button>}
+    </Card>}
     <div className="notice"><Icon name="info" size={16}/><span>All movement values are measured in <strong>image-space pixels</strong>. They do not represent real-world speed, altitude, GPS position, or physical distance.</span></div>
     <div className="data-summary"><div><span>Detected frames</span><strong>{track ? points.length : 301}</strong><small>{track ? `${points[0]?.frame ?? "—"}–${points.at(-1)?.frame ?? "—"}` : "Demonstration value"}</small></div><div><span>Mean confidence</span><strong>{meanConfidence !== null ? `${(meanConfidence * 100).toFixed(1)}%` : "85.2%"}</strong><small>{track ? "Calculated from detections" : "Demonstration value"}</small></div><div><span>Average movement</span><strong>{averageMovement !== null ? `${averageMovement.toFixed(2)} px` : "3.26 px"}</strong><small>{track ? "Calculated per frame" : "Demonstration value"}</small></div><div><span>Median movement</span><strong>{medianMovement !== null ? `${medianMovement.toFixed(2)} px` : "—"}</strong><small>{track ? "Calculated per frame" : "Not recorded in demo"}</small></div><div><span>Maximum displacement</span><strong>{maximumMovement !== null ? `${maximumMovement.toFixed(2)} px` : "7.50 px"}</strong><small>{track ? "Calculated frame-to-frame" : "Demonstration value"}</small></div></div>
     {view === "trajectory" ? <>
       <div className="split-grid wide-left"><Card><CardHeader title="Horizontal vs. vertical position" eyebrow={track ? `TRACK ${track.id} · ${points.length} POINTS` : "DEMONSTRATION TRAJECTORY"}/><TrajectoryChart points={track ? points : undefined}/></Card><Card><CardHeader title="Track information" eyebrow="RECORDED COORDINATES"/>{track ? <div className="data-list"><div><span>First detected frame</span><strong>{points[0]?.frame ?? "—"}</strong></div><div><span>Last detected frame</span><strong>{points.at(-1)?.frame ?? "—"}</strong></div><div><span>Coordinate rows</span><strong>{points.length}</strong></div><div><span>CSV output</span><strong>{result?.movementCsvUrl ? "Backend file available" : "Generated in browser"}</strong></div></div> : <div className="compact-empty"><Icon name="route" size={22}/><strong>No coordinate file loaded</strong><span>Direction percentages and continuity metrics are not shown without actual movement rows.</span></div>}</Card></div>
       <Card><CardHeader title="Large movement review" eyebrow="CALCULATED DISPLACEMENTS" action={track ? <Badge tone="warn">{largeMovements.length} observations</Badge> : <Badge>Unavailable</Badge>}/>{track && largeMovements.length ? <div className="review-list">{largeMovements.map((movement,i)=><div key={`${movement.from}-${movement.to}`}><div className="event-index">{String(i+1).padStart(2,"0")}</div><div><strong>Frame {movement.from} → {movement.to}</strong><span>Calculated from centre coordinates</span></div><b>{movement.distance.toFixed(2)} px</b><Button variant="ghost" onClick={() => { setHighlightFrame(movement.to); setView("detections"); }}>Review frame <Icon name="chevron" size={14}/></Button></div>)}</div> : <div className="compact-empty"><Icon name="info" size={22}/><strong>No frame-level movement observations</strong><span>Connect a valid movement result to calculate and review displacement rows.</span></div>}</Card>
-    </> : <Card><CardHeader title="Frame-by-frame detections" eyebrow={track ? `TRACK ${track.id}` : "NO RESULT LOADED"} action={<div className="table-actions"><Button variant="secondary" onClick={exportCsv} disabled={!points.length}>Download CSV</Button></div>}/>{track && points.length ? <div className="table-wrap"><table><thead><tr><th>FRAME</th><th>CENTRE X</th><th>CENTRE Y</th><th>BOX WIDTH</th><th>BOX HEIGHT</th><th>CONFIDENCE</th></tr></thead><tbody>{points.map(point => <tr key={point.frame} className={highlightFrame === point.frame ? "highlight-row" : ""}><td>{point.frame}</td><td>{point.x.toFixed(1)} px</td><td>{point.y.toFixed(1)} px</td><td>{point.width?.toFixed(1) ?? "—"}</td><td>{point.height?.toFixed(1) ?? "—"}</td><td><span className="confidence">{(point.confidence * 100).toFixed(1)}%</span></td></tr>)}</tbody></table></div> : <div className="analysis-empty"><Icon name="list" size={25}/><strong>No frame detections available</strong><span>Run a backend analysis that returns movement coordinates to populate this table.</span></div>}</Card>}
+    </> : <Card><CardHeader title="Frame-by-frame detections" eyebrow={track ? `TRACK ${track.id}` : "NO RESULT LOADED"} action={<div className="table-actions"><Button variant="secondary" onClick={exportCsv} disabled={!points.length}>Download CSV</Button></div>}/>{track && points.length ? <div className="table-wrap"><table><thead><tr><th>FRAME</th><th>RAW ID</th><th>CENTRE X</th><th>CENTRE Y</th><th>BOX WIDTH</th><th>BOX HEIGHT</th><th>CONFIDENCE</th></tr></thead><tbody>{points.map(point => <tr key={point.frame} className={highlightFrame === point.frame ? "highlight-row" : ""}><td>{point.frame}</td><td>{point.rawId}</td><td>{point.x.toFixed(1)} px</td><td>{point.y.toFixed(1)} px</td><td>{point.width?.toFixed(1) ?? "—"}</td><td>{point.height?.toFixed(1) ?? "—"}</td><td><span className="confidence">{(point.confidence * 100).toFixed(1)}%</span></td></tr>)}</tbody></table></div> : <div className="analysis-empty"><Icon name="list" size={25}/><strong>No frame detections available</strong><span>Run a backend analysis that returns movement coordinates to populate this table.</span></div>}</Card>}
   </div>;
 }
 
@@ -511,6 +546,7 @@ function App() {
   const retryUpload = useRef<AnalysisBusyError["upload"] | undefined>(undefined);
   const [analysisStage, setAnalysisStage] = useState<AnalysisStage>("uploading");
   const [requestError, setRequestError] = useState<string | null>(null);
+  const [links, setLinks] = useState<Links>(() => new Map());
   const [analysisResult, setAnalysisResult] = useState<AnalysisResult | null>(null);
   const [settings, setSettings] = useState<AnalysisSettings>({ confidenceThreshold: .5, persistenceFrames: 30, autoExportCsv: true });
   const [theme, setTheme] = useState<Theme>(() => {
@@ -540,6 +576,7 @@ function App() {
     setRequestError(null);
     const previewUrl = URL.createObjectURL(file);
     setSelectedVideo({ file, previewUrl });
+    setLinks(new Map());
     setAnalysisResult(null);
     setAnalysisStatus("ready");
   };
@@ -549,6 +586,7 @@ function App() {
     retryUpload.current = undefined;
     setRequestError(null);
     setSelectedVideo(null);
+    setLinks(new Map());
     setAnalysisResult(null);
     setAnalysisStatus("idle");
   };
@@ -560,6 +598,7 @@ function App() {
     setRequestError(null);
     setAnalysisStage("uploading");
     setAnalysisStatus("processing");
+    setLinks(new Map());
     setAnalysisResult(null);
     const previousUpload = retryUpload.current;
     retryUpload.current = undefined;
@@ -595,7 +634,7 @@ function App() {
   };
   const content = page === "Overview" ? <Overview openPage={navigate} video={selectedVideo} status={analysisStatus} result={analysisResult}/> : page === "Video Analysis" ? <VideoAnalysis video={selectedVideo} status={analysisStatus} result={analysisResult} settings={settings} onSelectVideo={selectVideo} onReset={resetVideo} onRun={runAnalysis} stage={analysisStage} requestError={requestError} onDuration={duration => {
     if (Number.isFinite(duration)) setSelectedVideo(current => current && { ...current, duration });
-  }}/> : page === "Tracking & Trajectory" ? <Trajectory result={analysisResult}/> : page === "Payload Assessment" ? <><Parcel src={selectedVideo?.previewUrl} choose={() => navigate("Video Analysis")}/>{analysisResult?.assessment && <TrackSummary result={analysisResult}/>}</> : page === "Event Logs" ? <Logs result={analysisResult}/> : page === "Dataset & Model" ? <ModelInfo/> : <Settings settings={settings} onSave={setSettings}/>;
+  }}/> : page === "Tracking & Trajectory" ? <Trajectory result={analysisResult} links={links} setLinks={setLinks}/> : page === "Payload Assessment" ? <><Parcel src={selectedVideo?.previewUrl} choose={() => navigate("Video Analysis")}/>{analysisResult?.assessment && <TrackSummary result={analysisResult}/>}</> : page === "Event Logs" ? <Logs result={analysisResult}/> : page === "Dataset & Model" ? <ModelInfo/> : <Settings settings={settings} onSave={setSettings}/>;
   return <div className="app"><Sidebar active={page} setActive={navigate} open={mobileNavOpen}/>{mobileNavOpen && <button className="mobile-scrim" onClick={() => setMobileNavOpen(false)} aria-label="Close navigation"/>}<main><Header page={page} theme={theme} setTheme={setTheme} video={selectedVideo} status={analysisStatus} onMenu={() => setMobileNavOpen(true)}/><div key={page} className="page-transition">{content}</div></main></div>;
 }
 

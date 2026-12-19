@@ -56,3 +56,19 @@ In academic reports, label dashboard demonstration values as illustrative
 and keep them separate from recorded experimental measurements. Cite the
 repository revision and experiment report when available, and disclose
 missing provenance or execution metadata rather than reconstructing it.
+
+## Reviewing a possible return
+
+After processing one clip, open Tracking & Trajectory and select the earlier
+track. Review later tracks against the source footage and independent evidence.
+Only tracks beginning after the last observation are eligible. Nearby candidates
+appear first when at most 120 frames are missing, both box dimensions are
+0.67–1.5 times their earlier values, and centres are within three earlier box
+diagonals. These are unvalidated sorting heuristics, independent of the
+tracker buffer. They cannot distinguish two visually similar drones.
+
+Linking keeps the earlier ID for review only. It does not change tracker labels,
+annotated footage or backend assessments. The chart and displacement statistics
+skip breaks and transitions between raw tracks. Frame detections → Download CSV
+exports the selected group with raw_track_id and review_id. Separate linked
+tracks undoes the entire group. Reset, reprocessing and page reload clear links.
