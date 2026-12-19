@@ -76,6 +76,10 @@ test("shows the selected track's assessment and its run settings", async ({ page
   await expect(page.getByText("SHORT TRACK", { exact: true })).toBeVisible();
   await expect(page.getByText("The track was detected in 1 frames against a threshold of 4.")).toBeVisible();
   await expect(page.getByText("0.20", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: /Payload Assessment/ }).click();
+  await expect(page.getByText("Parcel comparison")).toBeVisible();
+  await expect(page.getByLabel("Parcel source")).toHaveAttribute("src", /^blob:/);
+  await expect(page.getByText("SHORT TRACK", { exact: true })).toBeVisible();
 });
 
 test("retries a busy backend without another upload and switches video previews", async ({ page }) => {
