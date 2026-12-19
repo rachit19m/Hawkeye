@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hawkeye Research Notebook</title>
+<style>
+body{font:16px system-ui;max-width:850px;margin:40px auto;padding:0 20px;color:#202630}input,textarea,button{font:inherit;padding:10px}input,textarea{box-sizing:border-box;width:100%;margin:6px 0 16px}button{cursor:pointer;margin:4px}article{border:1px solid #bbb;border-radius:8px;padding:16px;margin:12px 0}p{white-space:pre-wrap;overflow-wrap:anywhere}small{color:#555}
+</style>
+<nav><a href="/projects">Manage research projects</a> · <a href="/reports">Research reports</a> · <a href="/datasets">Dataset registry</a></nav><h1>Research notebook</h1><p>Local, manually entered research notes.</p>
+<form id="editor"><label for="title">Title</label><input id="title" required maxlength="200"><label for="notes">Notes</label><textarea id="notes" rows="5" maxlength="20000"></textarea><button type="submit">Save note</button><button type="button" id="cancel">Cancel edit</button></form>
+<p id="status" role="status"></p><label for="search">Search notes</label><input id="search" type="search"><section id="records" aria-label="Saved notes"></section>
+<script>
+const el=id=>document.getElementById(id);
+let editing=null, records=[];
+async function request(path='',method='GET',body){
+ const r=await fetch('/research-sessions'+path,{method,headers:{'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
+ if(!r.ok)throw Error('Request failed ('+r.status+')');return r.json();
+}
+function reset(){editing=null;el('editor').reset();}
+function render(){
+ const q=el('search').value.toLowerCase();el('records').replaceChildren();
+ for(const item of records.filter(x=>(x.title+' '+x.notes).toLowerCase().includes(q))){
+ const card=document.createElement('article'),title=document.createElement('h2'),notes=document.createElement('p'),date=document.createElement('small');
+ title.textContent=item.title;notes.textContent=item.notes;date.textContent='Updated '+new Date(item.updated_at).toLocaleString();
+ const edit=document.createElement('button');edit.textContent='Edit';edit.onclick=()=>{editing=item.id;el('title').value=item.title;el('notes').value=item.notes;el('title').focus();};
+ const del=document.createElement('button');del.textContent='Delete';del.onclick=async()=>{if(!confirm('Delete this note?'))return;try{await request('/'+item.id,'DELETE');if(editing===item.id)reset();await load();}catch(e){el('status').textContent=e.message;}};
+ card.append(title,notes,date,edit,del);el('records').append(card);
+ }
+ if(!el('records').children.length)el('records').textContent='No matching notes.';
+}
+async function load(){records=await request();render();}
+el('editor').onsubmit=async e=>{e.preventDefault();try{await request(editing?'/'+editing:'',editing?'PUT':'POST',{title:el('title').value,notes:el('notes').value});reset();await load();el('status').textContent='Saved.';}catch(e){el('status').textContent=e.message;}};
+el('cancel').onclick=reset;el('search').oninput=render;load().catch(e=>el('status').textContent=e.message);
+</script><button type="button" id="signout">Sign out</button><script>document.getElementById('signout').onclick=async()=>{const r=await fetch('/account/logout',{method:'POST'});if(r.ok)location.replace('/login');};</script></html>

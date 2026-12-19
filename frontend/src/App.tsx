@@ -133,7 +133,7 @@ function Sidebar({ active, setActive, open }: { active: Page; setActive: (p: Pag
   return <aside className={`sidebar ${open ? "mobile-open" : ""}`}>
     <div className="brand"><div className="brand-mark"><Icon name="target" size={21}/></div><div><strong>Hawkeye</strong><span>Drone video analysis</span></div></div>
     <div className="nav-label">WORKSPACE</div>
-    <nav aria-label="Workspace navigation">{nav.map((item) => <button key={item.name} aria-current={active === item.name ? "page" : undefined} className={`nav-item ${active === item.name ? "active" : ""}`} onClick={() => setActive(item.name)}><Icon name={item.icon}/><span>{item.name}</span>{item.name === "Payload Assessment" && <i>DEV</i>}</button>)}</nav>
+    <nav aria-label="Workspace navigation">{nav.map((item) => <button key={item.name} aria-current={active === item.name ? "page" : undefined} className={`nav-item ${active === item.name ? "active" : ""}`} onClick={() => setActive(item.name)}><Icon name={item.icon}/><span>{item.name}</span>{item.name === "Payload Assessment" && <i>DEV</i>}</button>)}<a className="nav-item" href="http://127.0.0.1:8001/" target="_blank" rel="noopener noreferrer"><Icon name="info"/><span>Research workspace</span></a></nav>
     <div className="side-footer">
       <div className="health-row"><span><i className="health-dot"/>System operational</span><small>v0.8.2</small></div>
       <div className="side-note"><Icon name="info" size={15}/><span>Academic prototype<br/>Demonstration environment</span></div>
