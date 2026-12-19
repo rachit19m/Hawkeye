@@ -29,4 +29,4 @@ function render(){
 async function load(){records=await request();render();}
 el('editor').onsubmit=async e=>{e.preventDefault();try{await request(editing?'/'+editing:'',editing?'PUT':'POST',{title:el('title').value,notes:el('notes').value});reset();await load();el('status').textContent='Saved.';}catch(e){el('status').textContent=e.message;}};
 el('cancel').onclick=reset;el('search').oninput=render;load().catch(e=>el('status').textContent=e.message);
-</script></html>
+</script><button type="button" id="signout">Sign out</button><script>document.getElementById('signout').onclick=async()=>{const r=await fetch('/account/logout',{method:'POST'});if(r.ok)location.replace('/login');};</script></html>
