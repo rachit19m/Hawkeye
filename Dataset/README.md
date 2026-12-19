@@ -29,3 +29,23 @@ The `duplicate_image_label_conflicts` section compares valid labels for images
 with the same Git blob. Annotation order and equivalent numeric formatting do
 not create conflicts. Each entry identifies the label paths to compare before
 export. The strict readiness gate fails when conflicts remain.
+
+## Research transparency and usage rights
+
+The dated reports are historical snapshots, not a fresh audit of the current
+checkout. Cite the report date and repository revision when quoting counts.
+The recorded overlap between legacy validation and test sets means that those
+results must not be described as independent held-out evaluation.
+
+Repository availability does not establish permission to redistribute source
+footage or derived images. Source ownership, license, attribution requirements
+and consent should be recorded when known; otherwise mark them unverified.
+Do not publish supplementary media or personal information without appropriate
+authorization. No license or ownership is inferred from a filename or Git hash.
+
+When presenting this academic prototype, distinguish demonstration values,
+historical experiment results and independently verified measurements.
+Do not report accuracy, generalization, or operational readiness from the
+inventory counts alone. See [readiness notes](readiness.md) for historical
+limitations and [identity evaluation](../IDENTITY_EVALUATION.md) for the
+scope of the recorded synthetic experiment.
