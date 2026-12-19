@@ -4,7 +4,7 @@
 <style>
 body{font:16px system-ui;max-width:850px;margin:40px auto;padding:0 20px;color:#202630}input,textarea,button{font:inherit;padding:10px}input,textarea{box-sizing:border-box;width:100%;margin:6px 0 16px}button{cursor:pointer;margin:4px}article{border:1px solid #bbb;border-radius:8px;padding:16px;margin:12px 0}p{white-space:pre-wrap;overflow-wrap:anywhere}small{color:#555}
 </style>
-<nav><a href="/projects">Manage research projects</a></nav><h1>Research notebook</h1><p>Local, manually entered research notes.</p>
+<nav><a href="/projects">Manage research projects</a> · <a href="/reports">Research reports</a></nav><h1>Research notebook</h1><p>Local, manually entered research notes.</p>
 <form id="editor"><label for="title">Title</label><input id="title" required maxlength="200"><label for="notes">Notes</label><textarea id="notes" rows="5" maxlength="20000"></textarea><button type="submit">Save note</button><button type="button" id="cancel">Cancel edit</button></form>
 <p id="status" role="status"></p><label for="search">Search notes</label><input id="search" type="search"><section id="records" aria-label="Saved notes"></section>
 <script>
