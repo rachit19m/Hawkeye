@@ -11,6 +11,7 @@ from matplotlib.figure import Figure
 import pandas as pd
 import numpy as np
 from ultralytics import YOLO
+from reidentification import ReturnMatcher
 
 
 logger = logging.getLogger(__name__)
@@ -100,6 +101,7 @@ def process_video(
     if not writer.isOpened():
         raise RuntimeError("Could not create the annotated video.")
 
+    matcher = ReturnMatcher(fps)
     rows = []
     frame_number = 0
 
@@ -108,6 +110,7 @@ def process_video(
             source=str(video_path),
             stream=True,
             tracker=str(TRACKER_PATH),
+            iou=0.55,  # Suppress near-duplicate detections before assigning tracks.
             conf=confidence,
             persist=True,
             verbose=False,
@@ -126,6 +129,7 @@ def process_video(
                     coordinates, ids, confidences
                 ):
                     x1, y1, x2, y2 = box
+                    matcher.observe(track_id, frame_number, result.orig_img, box)
                     rows.append({
                         "frame": frame_number,
                         "drone_id": track_id,
@@ -143,11 +147,16 @@ def process_video(
     if frame_number == 0:
         raise InvalidVideoError("The uploaded video contains no decodable frames.")
 
+    links = matcher.links()
+    for row in rows:
+        row["reid_id"] = links.get(row["drone_id"], row["drone_id"])
+    if links:
+        render_linked(video_path, annotated_path, rows, frame_number, fps, width, height)
     encode_for_browser(annotated_path)
 
     columns = [
         "frame", "drone_id", "center_x", "center_y",
-        "width", "height", "confidence",
+        "width", "height", "confidence", "reid_id",
     ]
     data = pd.DataFrame(rows, columns=columns)
     data.to_csv(csv_path, index=False)
@@ -215,8 +224,41 @@ def process_video(
         "frames_processed": frame_number,
         "detections": len(data),
         "tracks": tracks,
+        "reid_links": links,
         "annotated_video": str(annotated_path),
         "movement_csv": str(csv_path),
         "trajectory_plot": str(graph_path),
         "note": "Assessment does not determine threat or intent.",
     }
+
+def render_linked(source, output, rows, count, fps, width, height):
+    """Render resolved labels from the original frames after matching."""
+    capture = cv2.VideoCapture(str(source))
+    writer = cv2.VideoWriter(str(output), cv2.VideoWriter_fourcc(*"mp4v"), fps, (width, height))
+    cursor = 0
+    try:
+        if not writer.isOpened():
+            raise RuntimeError("Cannot write Re-ID video")
+        for frame in range(count):
+            ok, image = capture.read()
+            if not ok:
+                raise InvalidVideoError("Incomplete video on Re-ID pass")
+            while cursor < len(rows) and rows[cursor]["frame"] == frame:
+                row = rows[cursor]
+                cursor += 1
+                x = round(row["center_x"] - row["width"] / 2)
+                y = round(row["center_y"] - row["height"] / 2)
+                end = x + round(row["width"]), y + round(row["height"])
+                label = f"ID {row['reid_id']}"
+                if row["reid_id"] != row["drone_id"]:
+                    label += f" (estimated, raw {row['drone_id']})"
+                label += f" {row['confidence']:.2f}"
+                color = (80, 240, 160)
+                cv2.rectangle(image, (x, y), end, color, 2)
+                pos = (max(0, min(x, width - cv2.getTextSize(label, 0, .5, 1)[0][0])), max(16, y - 5))
+                cv2.putText(image, label, pos, 0, .5, (0, 0, 0), 3)
+                cv2.putText(image, label, pos, 0, .5, color, 1)
+            writer.write(image)
+    finally:
+        capture.release()
+        writer.release()

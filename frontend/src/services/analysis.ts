@@ -45,6 +45,7 @@ export type AnalysisResult = {
   movementCsvUrl?: string;
   trajectoryImageUrl?: string;
   tracks: TrackResult[];
+  reidLinks?: Record<string, number>;
   assessment?: AssessmentResult;
   events: AnalysisEvent[];
 };
@@ -92,6 +93,7 @@ type ProcessResponse = {
   frames_processed?: number;
   detections?: number;
   tracks?: BackendTrack[];
+  reid_links?: Record<string, number>;
   annotated_video?: string;
   movement_csv?: string;
   trajectory_plot?: string | null;
@@ -322,6 +324,7 @@ export const analysisBackend = {
       movementCsvUrl,
       trajectoryImageUrl: makeFileUrl(processed.trajectory_plot),
       tracks,
+      reidLinks: processed.reid_links,
       analysisOptions,
       assessment: primaryTrack?.assessment && typeof primaryTrack.detections === "number"
         ? {

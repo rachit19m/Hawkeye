@@ -1,10 +1,10 @@
 import {test, expect} from "@playwright/test";
 import {readFile} from "node:fs/promises";
 
-test("review links preserve raw IDs, gaps and overlapping tracks", async ({page}) => {
+for (const auto of [true,false]) test("review preserves raw IDs and gaps, automatic matching " + auto, async ({page}) => {
   await page.route("**/upload", r => r.fulfill({json:{saved_as:"return.mp4"}}));
   await page.route("**/process/return.mp4", r => r.fulfill({json:{
-    status:"completed", frames_processed:30, movement_csv:"/outputs/run/return.csv",
+    reid_links:auto ? {"3":1} : undefined, status:"completed", frames_processed:30, movement_csv:"/outputs/run/return.csv",
     tracks:[1,2,3].map(track_id => ({track_id, detections:2}))
   }}));
   await page.route("**/outputs/run/return.csv", r => r.fulfill({contentType:"text/csv",body:[
@@ -21,6 +21,11 @@ test("review links preserve raw IDs, gaps and overlapping tracks", async ({page}
   await click("Start analysis");
   await loaded;
   await click("Tracking & Trajectory");
+  if (auto) {
+    await expect(page.getByText(/Automatic Re-ID · Estimated/)).toBeVisible();
+    await expect(page.getByText(/RAW TRACKS 1, 3/)).toBeVisible();
+    await click("Separate linked tracks");
+  }
   const choices = page.getByLabel("Possible return");
   await expect(choices.locator("option")).toHaveCount(2);
   await expect(choices).toContainText("nearby, similar size");

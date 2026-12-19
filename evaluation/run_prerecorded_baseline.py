@@ -72,6 +72,7 @@ def run_case(directory, blank_frames):
         for row in csv.DictReader(stream):
             box = Box(*(float(row[key]) for key in ("center_x", "center_y", "width", "height")))
             observations[int(row["frame"])].append((int(row["drone_id"]), box))
+    links = result.get("reid_links", {})
     after_frame = AFTER + blank_frames
     before_ids = matching_ids(annotated_box(BEFORE, width, height), observations[BEFORE], MINIMUM_IOU)
     after_ids = matching_ids(annotated_box(AFTER, width, height), observations[after_frame], MINIMUM_IOU)
@@ -90,6 +91,9 @@ def run_case(directory, blank_frames):
         "before_ids": before_ids,
         "after_ids": after_ids,
         "outcome": compare(before_ids, after_ids),
+        "reid_links": links,
+        "reid_outcome": compare([links.get(i, i) for i in before_ids],
+                                [links.get(i, i) for i in after_ids]),
     }
 
 

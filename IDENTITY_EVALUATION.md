@@ -72,3 +72,34 @@ annotated footage or backend assessments. The chart and displacement statistics
 skip breaks and transitions between raw tracks. Frame detections → Download CSV
 exports the selected group with raw_track_id and review_id. Separate linked
 tracks undoes the entire group. Reset, reprocessing and page reload clear links.
+
+## Automatic appearance matching
+
+The baseline above describes raw BoT-SORT IDs. A separate offline pass now
+compares tracks within a single video. It requires three usable crops on each
+side of the break, rejects clipped, tiny or low-contrast crops, and compares
+up to five samples from each endpoint. It scores pairs using normalized
+grayscale correlation, with scale and central color checks. A match needs a
+median score of at least 0.85, mutual best matches and a 0.10 margin over
+competing candidates. The maximum separation is ten seconds of video time.
+These are experimental thresholds, not calibrated probabilities. This is
+classical appearance matching, not a trained drone identity network.
+
+The movement CSV retains drone_id and adds reid_id. The API returns reid_links
+mapping changed raw IDs to estimates. The video marks linked IDs as estimated.
+Per-track statistics, event logs and the backend plot keep the original IDs.
+Tracking & Trajectory starts with the automatic grouping. Separate linked
+tracks can undo it for review without rewriting the video or backend files.
+
+Similar aircraft or shared background can cause false matches. Changes in
+viewpoint, lighting or size may prevent a match. An ID switch inside a single
+raw track is not repaired. A gap is not evidence the object left the screen.
+Run the baseline command above with --gap-frames 0 15 30 50 to compare
+outcome (raw) and reid_outcome (estimated). Check independent footage with
+both returning and replacement aircraft before making accuracy claims.
+
+This version also sets detector non-maximum suppression IoU to 0.55 before
+BoT-SORT. This reduces duplicate boxes but can suppress close objects.
+The historical table was collected before this change. A raw ID retained
+by the tracker is not a successful relink. Only a changed raw ID mapped to
+the earlier ID demonstrates that the appearance pass intervened.

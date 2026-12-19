@@ -379,6 +379,7 @@ function VideoAnalysis({ video, status, result, settings, onSelectVideo, onReset
         <Card><CardHeader title="Analysis configuration" eyebrow="PIPELINE"/><div className="data-list"><div><span>Detection model</span><strong>Custom YOLO11n</strong></div><div><span>Tracking method</span><strong>BoT-SORT</strong></div><div><span>Confidence threshold</span><strong>{(result?.analysisOptions ?? settings).confidenceThreshold.toFixed(2)}</strong></div><div><span>Persistence threshold</span><strong>{(result?.analysisOptions ?? settings).persistenceFrames} frames</strong></div></div></Card>
       </div>
     </div>
+    {result?.reidLinks && <div className="notice">Automatic Re-ID · {Object.keys(result.reidLinks).length} estimated links. Review in Tracking &amp; Trajectory. Track statistics use raw IDs.</div>}
     {result?.assessment ? <Card className="assessment"><CardHeader title={result.assessment.status} eyebrow="BASIC PERSISTENCE ASSESSMENT" action={<Badge tone="warn">Monitoring rule</Badge>}/><p className="muted">{result.assessment.explanation ?? `The track was detected in ${result.assessment.detectedFrames} frames against a threshold of ${result.assessment.thresholdFrames}.`}</p><div className="limitation"><Icon name="info" size={17}/><div><strong>Not a threat assessment</strong><span>Persistence does not establish payload presence, malicious intent, or danger.</span></div></div></Card> : <div className="empty-strip"><Icon name="info" size={17}/><span>No assessment is available until a backend analysis completes successfully.</span></div>}
   </div>;
 }
@@ -420,6 +421,8 @@ function Trajectory({ result, links, setLinks }: {
     <div className="section-lead"><div><Badge tone={track ? "good" : "info"}>{track ? "Backend result" : "Demonstration data"}</Badge><div className="section-title">{track ? `Track ${track.id}` : "Tracking & trajectory"}</div><p>{track ? `Coordinate data from ${result?.videoName}.` : "No backend analysis result is loaded. The chart below is a labelled demonstration from the single test video."}</p></div><div className="trajectory-actions">{groups.length > 1 && <select value={track?.id} onChange={event => {setSelectedTrackId(event.target.value); setCandidate(""); setHighlightFrame(null)}} aria-label="Select track">{groups.map(item => <option key={item.id} value={item.id}>Track {item.id}</option>)}</select>}<div className="view-switch"><button className={view === "trajectory" ? "active" : ""} onClick={() => setView("trajectory")}>Trajectory</button><button className={view === "detections" ? "active" : ""} onClick={() => setView("detections")}>Frame detections</button></div></div></div>
     {track && points.length > 0 && <Card>
       <CardHeader title="Return review" eyebrow={`REVIEW ID ${track.id} · RAW TRACKS ${track.parts.map(p => p.id).join(", ")}`}/>
+      {track.parts.some(part => String(result?.reidLinks?.[part.id]) === track.id) &&
+        <p role="status">Automatic Re-ID · Estimated from appearance. Separate linked tracks to undo in this view. The annotated video retains the original estimate.</p>}
       <p>Last seen at frame {points.at(-1)?.frame}. Compare the video before linking a later track. Similar size and position cannot prove identity. Links last until reset, a new run or reload.</p>
       {returns.length ? <div className="trajectory-actions" style={{flexWrap:"wrap",marginTop:12}}>
         <select aria-label="Possible return" style={{maxWidth:"100%"}} value={candidate} onChange={e => setCandidate(e.target.value)}>
@@ -611,6 +614,12 @@ function App() {
         onStage: stage => { if (!controller.signal.aborted) setAnalysisStage(stage); },
       });
       if (controller.signal.aborted) return;
+      const ids = new Set(result.tracks.map(track => track.id));
+      const automatic: Links = new Map();
+      for (const [raw, prior] of Object.entries(result.reidLinks ?? {})) {
+        if (ids.has(raw) && ids.has(String(prior))) automatic.set(raw, String(prior));
+      }
+      setLinks(automatic);
       setAnalysisResult(result);
       setAnalysisStatus("completed");
       if (settings.autoExportCsv && result.movementCsvUrl) {
