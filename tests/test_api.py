@@ -35,6 +35,16 @@ class ApiTests(unittest.TestCase):
             self.assertEqual(self.upload(b"abc").status_code, 413)
         self.assertEqual(list(self.uploads.iterdir()), [])
 
+    def test_upload_storage_failure_is_sanitized(self):
+        missing_directory = self.root / "missing"
+        with patch.object(backend_api, "UPLOAD_DIR", missing_directory):
+            with self.assertLogs("backend_api", level="ERROR"):
+                response = self.upload(b"example")
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(response.json(), {"detail": "Video upload could not be saved."})
+        self.assertFalse(missing_directory.exists())
+        self.assertEqual(list(self.uploads.iterdir()), [])
+
     def test_invalid_settings_and_media(self):
         upload = self.upload(b"not a video").json()
         url = f"/process/{upload['saved_as']}"
