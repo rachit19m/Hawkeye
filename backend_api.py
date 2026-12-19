@@ -99,9 +99,15 @@ async def upload_video(file: UploadFile = File(...)):
                 output.write(chunk)
         if total_size == 0:
             raise HTTPException(status_code=400, detail="The selected video is empty.")
-    except BaseException:
+    except BaseException as exc:
         if created_upload:
-            saved_path.unlink(missing_ok=True)
+            try:
+                saved_path.unlink(missing_ok=True)
+            except OSError:
+                logger.exception("Could not remove incomplete upload")
+        if isinstance(exc, OSError):
+            logger.exception("Upload storage failed")
+            raise HTTPException(status_code=500, detail="Video upload could not be saved.") from exc
         raise
     finally:
         await file.close()
