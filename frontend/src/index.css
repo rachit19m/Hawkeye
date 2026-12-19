@@ -1636,3 +1636,19 @@ body { min-width:0; }
 
 .source-video-wrap a { color: var(--text); text-decoration: underline; font-size: 12px; }
 .source-video-wrap p { color: var(--muted); margin: 0; }
+
+/* Workspace navigation: keep focus rings inside the scrolling strip. */
+.app .sidebar nav { padding: 4px 4px 0; scroll-padding-inline: 12px; }
+.app .nav-item:focus-visible { outline-offset: -3px; }
+.app .nav-item:not(.active):not(:hover)::after { transform: scaleX(.28); opacity: .45; }
+.app .nav-item::after { transition: transform .28s cubic-bezier(.2,.8,.2,1), opacity .2s ease; }
+.app .nav-item.active::after { opacity: 1; }
+.app .file-picker > div:nth-child(2) { min-width: 0; overflow-wrap: anywhere; }
+.app .file-picker strong { overflow-wrap: anywhere; }
+.app .source-video { min-height: 0; aspect-ratio: 16 / 9; }
+@media (max-width: 560px) {
+  .app .sidebar nav { gap: 4px; }
+  .app .nav-item { padding-inline: 12px; }
+  .app .file-picker > div:nth-child(2) { flex-basis: calc(100% - 60px); }
+  .app .settings-actions { flex-wrap: wrap; }
+}

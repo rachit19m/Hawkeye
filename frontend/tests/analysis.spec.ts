@@ -112,3 +112,19 @@ test("retries a busy backend without another upload and switches video previews"
   expect(uploads).toBe(1);
   expect(attempts).toBe(2);
 });
+
+test("offers playback retry without clearing the selected file", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Video Analysis", exact: true }).click();
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "unplayable.mp4",
+    mimeType: "video/mp4",
+    buffer: Buffer.from("not playable media"),
+  });
+  const retry = page.getByRole("button", { name: "Retry playback" });
+  await expect(retry).toBeVisible();
+  await retry.click();
+  await expect(retry).toBeVisible();
+  await expect(page.getByText("unplayable.mp4", { exact: true }).first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "Start analysis" })).toBeEnabled();
+});
