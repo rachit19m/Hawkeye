@@ -132,7 +132,7 @@ function Sidebar({ active, setActive, open }: { active: Page; setActive: (p: Pag
   return <aside className={`sidebar ${open ? "mobile-open" : ""}`}>
     <div className="brand"><div className="brand-mark"><Icon name="target" size={21}/></div><div><strong>Hawkeye</strong><span>Drone video analysis</span></div></div>
     <div className="nav-label">WORKSPACE</div>
-    <nav>{nav.map((item) => <button key={item.name} className={`nav-item ${active === item.name ? "active" : ""}`} onClick={() => setActive(item.name)}><Icon name={item.icon}/><span>{item.name}</span>{item.name === "Payload Assessment" && <i>DEV</i>}</button>)}<a className="nav-item" href="/payload-concept.html" style={{textDecoration:"none"}}><span>Payload Concept (Simulation)</span></a></nav>
+    <nav>{nav.map((item) => <button key={item.name} className={`nav-item ${active === item.name ? "active" : ""}`} onClick={() => setActive(item.name)}><Icon name={item.icon}/><span>{item.name}</span>{item.name === "Payload Assessment" && <i>SIM</i>}</button>)}</nav>
     <div className="side-footer">
       <div className="health-row"><span><i className="health-dot"/>System operational</span><small>v0.8.2</small></div>
       <div className="side-note"><Icon name="info" size={15}/><span>Academic prototype<br/>Demonstration environment</span></div>
@@ -481,7 +481,7 @@ function App() {
     setPage(nextPage);
     setMobileNavOpen(false);
   };
-  const content = page === "Overview" ? <Overview openPage={navigate} video={selectedVideo} status={analysisStatus} result={analysisResult}/> : page === "Video Analysis" ? <VideoAnalysis video={selectedVideo} status={analysisStatus} result={analysisResult} settings={settings} onSelectVideo={selectVideo} onReset={resetVideo} onStatus={setAnalysisStatus} onResult={setAnalysisResult}/> : page === "Tracking & Trajectory" ? <Trajectory result={analysisResult}/> : page === "Payload Assessment" ? <Payload result={analysisResult}/> : page === "Event Logs" ? <Logs result={analysisResult}/> : page === "Dataset & Model" ? <ModelInfo/> : <Settings settings={settings} onSave={setSettings}/>;
+  const content = page === "Overview" ? <Overview openPage={navigate} video={selectedVideo} status={analysisStatus} result={analysisResult}/> : page === "Video Analysis" ? <VideoAnalysis video={selectedVideo} status={analysisStatus} result={analysisResult} settings={settings} onSelectVideo={selectVideo} onReset={resetVideo} onStatus={setAnalysisStatus} onResult={setAnalysisResult}/> : page === "Tracking & Trajectory" ? <Trajectory result={analysisResult}/> : page === "Payload Assessment" ? <iframe title="Fictional payload assessment simulation" src="/payload-concept.html" style={{width:"100%",minHeight:"85vh",border:0,borderRadius:12}}/> : page === "Event Logs" ? <Logs result={analysisResult}/> : page === "Dataset & Model" ? <ModelInfo/> : <Settings settings={settings} onSave={setSettings}/>;
   return <div className="app"><Sidebar active={page} setActive={navigate} open={mobileNavOpen}/>{mobileNavOpen && <button className="mobile-scrim" onClick={() => setMobileNavOpen(false)} aria-label="Close navigation"/>}<main><Header page={page} theme={theme} setTheme={setTheme} video={selectedVideo} status={analysisStatus} onMenu={() => setMobileNavOpen(true)}/><div key={page} className="page-transition">{content}</div></main></div>;
 }
 
