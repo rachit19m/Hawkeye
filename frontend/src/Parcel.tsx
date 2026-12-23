@@ -73,10 +73,11 @@ function compare(a: ImageData, b: ImageData) {
 
 export default function Parcel({
   src,
-  choose,
+  choose, save,
 }: {
   src?: string
   choose: () => void
+  save?: (measurements:object)=>void
 }) {
   const movie = useRef<HTMLVideoElement>(null),
     screen = useRef<HTMLCanvasElement>(null)
@@ -275,13 +276,7 @@ export default function Parcel({
                 <button
                   disabled={!!mass && !(+mass > 0)}
                   onClick={() => {
-                    const link = document.createElement("a")
-                    link.download = "parcel-comparison.json"
-                    link.href = URL.createObjectURL(
-                      new Blob(
-                        [
-                          JSON.stringify(
-                            {
+                    const measurements=                            {
                               method: "aligned frame difference",
                               referenceSeconds: base?.time,
                               testSeconds: sample?.time,
@@ -297,7 +292,15 @@ export default function Parcel({
                                 ? [box.width * scale, box.height * scale]
                                 : null,
                               manualKg: mass ? +mass : null,
-                            },
+                            };
+                    save?.(measurements);
+                    const link = document.createElement("a")
+                    link.download = "parcel-comparison.json"
+                    link.href = URL.createObjectURL(
+                      new Blob(
+                        [
+                          JSON.stringify(
+                            measurements,
                             null,
                             2,
                           ),
@@ -309,7 +312,7 @@ export default function Parcel({
                     setTimeout(() => URL.revokeObjectURL(link.href), 1000)
                   }}
                 >
-                  Export measurements
+                  {save?"Save and export measurements":"Export measurements"}
                 </button>
               </>
             )}
