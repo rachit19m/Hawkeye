@@ -1,6 +1,8 @@
+import { gsap } from "gsap";
+import FlightScene from "./FlightScene";
 import { reviewGroups, possibleReturns, type Links } from "./returnReview";
 import Parcel from "./Parcel";
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, Fragment, useEffect, useMemo, useRef, useState } from "react";
 import {
   analysisBackend,
   AnalysisBusyError,
@@ -21,6 +23,9 @@ type Page =
   | "Settings";
 
 type IconName =
+  | "frames"
+  | "arrow"
+  | "pulse"
   | "grid"
   | "video"
   | "target"
@@ -66,6 +71,9 @@ const nav: { name: Page; icon: IconName }[] = [
 ];
 
 const paths: Record<IconName, React.ReactNode> = {
+  frames: <><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M3 8V3h5m8 0h5v5M3 16v5h5m8 0h5v-5"/></>,
+  pulse: <path d="M2 12h5l3-9 4 18 3-9h5"/>,
+  arrow: <path d="M4 12h16m-7-7 7 7-7 7"/>,
   grid: <><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></>,
   video: <><path d="M15 10l4.55-2.28A1 1 0 0121 8.62v6.76a1 1 0 01-1.45.9L15 14"/><rect x="3" y="6" width="12" height="12" rx="2"/></>,
   target: <><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 2V5M12 19v3M2 12h3M19 12h3"/></>,
@@ -78,7 +86,7 @@ const paths: Record<IconName, React.ReactNode> = {
   play: <path d="M8 5l11 7-11 7V5z"/>,
   pause: <><path d="M9 5v14M15 5v14"/></>,
   restart: <><path d="M3 12a9 9 0 109-9 9.3 9.3 0 00-6.4 2.6L3 8"/><path d="M3 3v5h5"/></>,
-  upload: <><path d="M12 16V4M7 9l5-5 5 5M4 20h16"/></>,
+  upload: <path d="M12 15V3M7 8l5-5 5 5M3 14v5a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5"/>,
   search: <><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></>,
   chevron: <path d="M9 18l6-6-6-6"/>,
   check: <path d="M5 12l4 4L19 6"/>,
@@ -110,41 +118,89 @@ function Badge({ children, tone = "neutral" }: { children: React.ReactNode; tone
   return <span className={`badge ${tone}`}><span className="status-dot"/>{children}</span>;
 }
 
-function Header({ page, theme, setTheme, video, status, onMenu }: { page: Page; theme: Theme; setTheme: (theme: Theme) => void; video: SelectedVideo | null; status: AnalysisStatus; onMenu: () => void }) {
-  const statusLabel = status === "processing" ? "Processing" : status === "completed" ? "Completed" : status === "error" ? "Error" : video ? "Not analyzed" : "No video selected";
-  return <header className="header-shell">
-    <div className="topbar">
-      <div>
-        <button className="mobile-menu" onClick={onMenu} aria-label="Open navigation"><Icon name="list" size={18}/></button>
-        <div className="breadcrumb">Hawkeye <span>/</span> {page}</div>
-        <div className="page-title">{page}</div>
-      </div>
-      <div className="top-status">
-        <div className="file-meta"><Icon name="file" size={16}/><div><span>SELECTED VIDEO</span><strong>{video?.file.name ?? "None"}</strong></div></div>
-        <div className="divider"/>
-        <Badge tone={status === "error" ? "danger" : status === "completed" ? "good" : status === "processing" ? "info" : "neutral"}>{statusLabel}</Badge>
-        <div className="prototype">PROTOTYPE</div>
-        <button className="theme-toggle" onClick={() => setTheme(theme === "dark" ? "light" : "dark")} aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} mode`} title={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}><Icon name={theme === "dark" ? "sun" : "moon"} size={16}/></button>
-        <div className="avatar">OP</div>
-      </div>
+const shortLabels: Partial<Record<Page, string>> = {
+  "Tracking & Trajectory": "Tracking",
+  "Payload Assessment": "Payload",
+};
+
+function Header({page, navigate, theme, setTheme}: {
+  page: Page; navigate: (page: Page) => void; theme: Theme; setTheme: (theme: Theme) => void;
+}) {
+  const bar = useRef<HTMLElement>(null);
+  const line = useRef<HTMLSpanElement>(null);
+  const initial = useRef(true);
+  const switchLabel = theme === "dark" ? "Switch to light mode" : "Switch to dark mode";
+  useLayoutEffect(() => {
+    const nav = bar.current!;
+    const indicator = line.current!;
+    const button = nav.querySelector<HTMLButtonElement>('[aria-current="page"]')!;
+    const reduce = matchMedia("(prefers-reduced-motion: reduce)");
+    const place = (animate: boolean) => {
+      const target = { x: button.offsetLeft, width: button.offsetWidth };
+      if (!animate || reduce.matches) gsap.set(indicator, target);
+      else gsap.to(indicator, { ...target, duration: .36, ease:"power3.out", overwrite:true });
+    };
+    place(!initial.current);
+    initial.current = false;
+    if (button.offsetLeft < nav.scrollLeft || button.offsetLeft + button.offsetWidth > nav.scrollLeft + nav.clientWidth)
+      nav.scrollTo({left: button.offsetLeft - (nav.clientWidth-button.offsetWidth)/2, behavior:reduce.matches ? "instant" : "smooth"});
+    let oldWidth = nav.scrollWidth;
+    const observer = new ResizeObserver(()=>{
+      if (oldWidth !== nav.scrollWidth || !gsap.isTweening(indicator)) place(false);
+      oldWidth = nav.scrollWidth;
+    });
+    observer.observe(nav);
+    for (const item of nav.querySelectorAll("button")) observer.observe(item);
+    return () => { observer.disconnect(); gsap.killTweensOf(indicator) };
+  },[page]);
+
+  return <header className="workspace-header">
+    <div className="wrap header-row">
+      <button className="brand" onClick={()=>navigate("Overview")} aria-label="Hawkeye home">
+        <img src="/favicon.svg" width="42" height="35" alt=""/>Hawkeye
+      </button>
+      <nav ref={bar} aria-label="Workspace navigation">
+        {nav.map(item =>
+          <button key={item.name} className="nav-item" aria-label={item.name}
+            aria-current={page === item.name ? "page" : undefined}
+            onClick={()=>navigate(item.name)}>
+            <Icon name={item.icon} size={17}/>
+            <span>{shortLabels[item.name] ?? item.name}</span>
+          </button>
+        )}
+        <span ref={line} className="active-line" aria-hidden="true"/>
+      </nav>
+      <button className="theme-toggle" onClick={()=>setTheme(theme === "dark" ? "light" : "dark")}
+        aria-label={switchLabel} title={switchLabel}><Icon name={theme === "dark" ? "sun" : "moon"} size={19}/></button>
     </div>
   </header>;
 }
 
-function Sidebar({ active, setActive, open }: { active: Page; setActive: (p: Page) => void; open: boolean }) {
-  return <aside className={`sidebar ${open ? "mobile-open" : ""}`}>
-    <div className="brand"><div className="brand-mark"><Icon name="target" size={21}/></div><div><strong>Hawkeye</strong><span>Drone video analysis</span></div></div>
-    <div className="nav-label">WORKSPACE</div>
-    <nav aria-label="Workspace navigation">{nav.map((item) => <button key={item.name} aria-current={active === item.name ? "page" : undefined} className={`nav-item ${active === item.name ? "active" : ""}`} onClick={() => setActive(item.name)}><Icon name={item.icon}/><span>{item.name}</span>{item.name === "Payload Assessment" && <i>LAB</i>}</button>)}</nav>
-    <div className="side-footer">
-      <div className="health-row"><span><i className="health-dot"/>System operational</span><small>v0.8.2</small></div>
-      <div className="side-note"><Icon name="info" size={15}/><span>Academic prototype<br/>Demonstration environment</span></div>
-    </div>
-  </aside>;
+function usePageMotion(page: Page) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(()=>{
+    const element = ref.current!;
+    const motion = gsap.matchMedia();
+    motion.add("(prefers-reduced-motion: no-preference)",()=>{
+      if (page === "Overview") {
+        gsap.timeline({defaults:{ease:"power3.out",clearProps:"transform,opacity"}})
+          .from(".hero-copy > *", { y:18, opacity:0, stagger:.07, duration:.62 })
+          .from(".flight-scene", { y:-20, opacity:0, duration:.85 },.04)
+          .from(".metric", {y:12, opacity:0, duration:.45, stagger:.05},.22);
+      } else {
+        gsap.from(element,{y:10,opacity:.25,duration:.34,ease:"power2.out",clearProps:"opacity,transform"});
+      }
+    },element);
+    return () => motion.revert();
+  },[page]);
+  return ref;
 }
 
-function Metric({ label, value, detail, tone = "default" }: { label: string; value: string; detail: string; tone?: "default" | "cyan" | "green" }) {
-  return <Card className="metric"><div className="metric-label">{label}</div><div className={`metric-value ${tone}`}>{value}</div><div className="metric-detail">{detail}</div></Card>;
+function Metric({ label, value, icon }: { label:string; value:string; icon:IconName }) {
+  return <div className="metric">
+    <div className="metric-icon"><Icon name={icon} size={22}/></div>
+    <div><span>{label}</span><strong>{value}</strong></div>
+  </div>;
 }
 
 function TrajectoryChart({ compact = false, points }: { compact?: boolean; points?: (DetectionPoint & {rawId?: string})[] }) {
@@ -182,37 +238,6 @@ function TrajectoryChart({ compact = false, points }: { compact?: boolean; point
   </div>;
 }
 
-function VideoMonitor({ playing, setPlaying }: { playing: boolean; setPlaying: (v: boolean) => void }) {
-  return <div className="video-monitor">
-    <div className="video-scene">
-      <div className="scene-grid"/>
-      <div className="cloud cloud-one"/><div className="cloud cloud-two"/>
-      <div className="horizon back"/><div className="horizon front"/>
-      <div className="drone">
-        <span className="rotor left"/><span className="rotor right"/><span className="arm left"/><span className="arm right"/><span className="body"/>
-      </div>
-      <div className="bbox"><span/><i className="corner a"/><i className="corner b"/><i className="corner c"/><i className="corner d"/></div>
-      <div className="detect-label"><strong>DRONE ID 01</strong><span>85.2%</span></div>
-      <div className="feed-label"><span className="red-dot"/> ANALYSIS REPLAY <i>FRAME 301 / 301</i></div>
-      <div className="crosshair h"/><div className="crosshair v"/>
-    </div>
-    <div className="video-controls">
-      <Button variant="icon" icon="restart"/>
-      <Button variant="icon" icon={playing ? "pause" : "play"} onClick={() => setPlaying(!playing)}/>
-      <span className="time">00:10 / 00:10</span>
-      <div className="timeline"><span/></div>
-      <span className="quality">1080P</span>
-    </div>
-  </div>;
-}
-
-const detections = [
-  ["00:00:10.03", "301", "Drone ID 01", "85.2%", "Persistent track", "Unreviewed"],
-  ["00:00:07.90", "238", "Drone ID 01", "87.1%", "Tracking stable", "Verified"],
-  ["00:00:04.43", "134", "Drone ID 01", "83.8%", "Tracking stable", "Verified"],
-  ["00:00:01.20", "37", "Drone ID 01", "79.4%", "Track initiated", "Verified"],
-];
-
 const demoEvents: DemoEvent[] = [
   { id: "demo-301", timestamp: "2025-03-02T14:32:08", videoTime: "00:00:10.03", video: "campus_perimeter_01.mp4", trackId: "Drone ID 01", confidence: .852, frames: 301, status: "Persistent track", verification: "Unreviewed", source: "demonstration", evidence: "Track exceeded the 30-frame demonstration persistence threshold." },
   { id: "demo-238", timestamp: "2025-03-02T14:32:05", videoTime: "00:00:07.90", video: "campus_perimeter_01.mp4", trackId: "Drone ID 01", confidence: .871, frames: 238, status: "Tracking stable", verification: "Verified", source: "demonstration", evidence: "The same BoT-SORT ID was associated with the detection." },
@@ -220,94 +245,100 @@ const demoEvents: DemoEvent[] = [
   { id: "demo-37", timestamp: "2025-03-02T14:31:59", videoTime: "00:00:01.20", video: "campus_perimeter_01.mp4", trackId: "Drone ID 01", confidence: .794, frames: 37, status: "Track initiated", verification: "Verified", source: "demonstration", evidence: "Initial portion of the demonstration track." },
 ];
 
-function DataTable({ events = demoEvents.slice(0,3), interactive = false }: { events?: (AnalysisEvent | DemoEvent)[]; interactive?: boolean }) {
-  const [expanded, setExpanded] = useState<number | null>(null);
-  const toggle = (index: number) => interactive && setExpanded(expanded === index ? null : index);
-  return <div className="table-wrap"><table><thead><tr><th>VIDEO TIME</th><th>FRAMES</th><th>TRACK</th><th>CONFIDENCE</th><th>STATUS</th><th>REVIEW</th></tr></thead><tbody>{events.map((record, i) => <Fragment key={record.id}><tr className={interactive ? "clickable-row" : ""} tabIndex={interactive ? 0 : undefined} onClick={() => toggle(i)} onKeyDown={event => { if (interactive && (event.key === "Enter" || event.key === " ")) toggle(i); }}><td>{record.videoTime}</td><td>{record.frames}</td><td>{record.trackId}</td><td><span className="confidence">{(record.confidence*100).toFixed(1)}%</span></td><td><Badge tone={record.status.toLowerCase().includes("persistent") ? "warn" : "good"}>{record.status}</Badge></td><td>{record.verification}</td></tr>{expanded === i && <tr className="event-detail-row"><td colSpan={6}><div><strong>Event detail</strong><span>{record.evidence ?? "No additional evidence was returned for this event."}</span><small>{record.source === "demonstration" ? "In-memory demonstration record; not persisted." : "Current analysis result."}</small></div></td></tr>}</Fragment>)}</tbody></table></div>;
-}
-
-function AssessmentCard() {
-  return <Card className="assessment">
-    <CardHeader title="Track Persistent — Continue Monitoring" eyebrow="PRELIMINARY ASSESSMENT" action={<Badge tone="warn">Operator review</Badge>}/>
-    <p className="muted">The track was detected in 301 frames, exceeding the basic 30-frame persistence rule.</p>
-    <div className="evidence-grid">
-      <div><span>TRACK CONTINUITY</span><strong>Persistent</strong><small>301 detected frames</small></div>
-      <div><span>MEAN CONFIDENCE</span><strong>85.2%</strong><small>Single-video result</small></div>
-      <div><span>MOVEMENT</span><strong>Stable</strong><small>3.26 px / frame avg.</small></div>
-    </div>
-    <div className="limitation"><Icon name="info" size={17}/><div><strong>Missing evidence</strong><span>No payload analysis or contextual intent assessment is available.</span></div></div>
-    <div className="recommend"><span>RECOMMENDED ACTION</span><strong>Continue observation and complete operator verification.</strong></div>
-  </Card>;
-}
-
-function MotionArt() {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    const ctx = canvas?.getContext("2d");
-    if (!canvas || !ctx) return;
-    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
-    let frame = 0, width = 0, height = 0, start = 0;
-    let pointer: { x: number; y: number } | null = null;
-    const host = canvas.parentElement!;
-    const draw = (time: number) => {
-      if (!start) start = time;
-      const t = reduced.matches ? 0 : Math.min((time - start) / 1000, 5);
-      ctx.clearRect(0, 0, width, height);
-      ctx.fillStyle = getComputedStyle(canvas).color;
-      for (let row = 0; row < 18; row++) {
-        for (let col = 0; col < 30; col++) {
-          let x = width * (.12 + col / 34);
-          let y = height * (.15 + row / 25) + Math.sin(col * .28 + row * .22 + t * .7) * height * .07;
-          if (pointer && !reduced.matches) {
-            const dx = x - pointer.x, dy = y - pointer.y;
-            const d = Math.hypot(dx, dy);
-            if (d > 0 && d < 90) { const force = (90 - d) * .35 / d; x += dx * force; y += dy * force; }
-          }
-          ctx.globalAlpha = .12 + .42 * Math.sin(Math.PI * col / 30) * Math.sin(Math.PI * row / 18);
-          ctx.beginPath(); ctx.arc(x, y, 1.2, 0, Math.PI * 2); ctx.fill();
-        }
-      }
-      ctx.globalAlpha = 1;
-    };
-    const resize = () => {
-      const rect = canvas.getBoundingClientRect();
-      width = rect.width; height = rect.height;
-      const ratio = Math.min(window.devicePixelRatio || 1, 2);
-      canvas.width = Math.round(width * ratio); canvas.height = Math.round(height * ratio);
-      ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-      draw(performance.now());
-    };
-    const tick = (time: number) => { draw(time); if (!reduced.matches && time - start < 5000) frame = requestAnimationFrame(tick); };
-    const move = (event: PointerEvent) => { if (reduced.matches || event.pointerType === "touch") return; const rect = canvas.getBoundingClientRect(); pointer = { x: event.clientX - rect.left, y: event.clientY - rect.top }; draw(performance.now()); };
-    const leave = () => { pointer = null; draw(performance.now()); };
-    const motionChange = () => { cancelAnimationFrame(frame); start = 0; pointer = null; if (reduced.matches) draw(performance.now()); else frame = requestAnimationFrame(tick); };
-    const observer = new ResizeObserver(resize);
-    observer.observe(canvas); resize(); motionChange();
-    host.addEventListener("pointermove", move); host.addEventListener("pointerleave", leave);
-    reduced.addEventListener("change", motionChange);
-    return () => { cancelAnimationFrame(frame); observer.disconnect(); host.removeEventListener("pointermove", move); host.removeEventListener("pointerleave", leave); reduced.removeEventListener("change", motionChange); };
-  }, []);
-  return <canvas ref={canvasRef} className="motion-canvas" aria-hidden="true"/>;
-}
-
-function Overview({ openPage, video, status, result }: { openPage: (p: Page) => void; video: SelectedVideo | null; status: AnalysisStatus; result: AnalysisResult | null }) {
+function Overview({ openPage, video, status, result }: {
+  openPage: (p: Page) => void; video: SelectedVideo | null;
+  status: AnalysisStatus; result: AnalysisResult | null;
+}) {
   const track = result?.tracks[0];
   const isDemo = !video && !result;
-  const frameCount = result?.frameCount ?? (isDemo ? 301 : 0);
-  const detectionCount = track?.detections.length ?? (isDemo ? 301 : 0);
-  const meanConfidence = track?.detections.length ? track.detections.reduce((sum, item) => sum + item.confidence, 0) / track.detections.length : isDemo ? .852 : null;
-  return <div className="content">
-    <section className="motion-hero"><MotionArt/><div className="motion-copy"><span>ACADEMIC RESEARCH PLATFORM</span><h1>Hawkeye.</h1><p>Computer vision research, in focus.</p></div></section><div className="practical-heading"><div><div className="section-title">Analysis overview</div><p>{video ? `${video.file.name} is selected. ${status === "completed" ? "Analysis results are available." : "It has not been successfully analyzed."}` : "Review demonstration results or select a prerecorded video for analysis."}</p></div><Button icon="play" onClick={() => openPage("Video Analysis")}>Open video analysis</Button></div>
-    {isDemo && <div className="notice"><Icon name="info" size={16}/><span><strong>Demonstration data:</strong> Values shown below are from one 301-frame test video and are not overall model-performance metrics.</span></div>}
-    {video && !result && <div className="notice"><Icon name="info" size={16}/><span><strong>No analysis result:</strong> Selecting a file does not process it. Connect the Python pipeline through an API before starting analysis.</span></div>}
-    <div className="metrics-grid"><Metric label="PROCESSED VIDEOS" value={result ? "01" : isDemo ? "01" : "00"} detail={isDemo ? "Demonstration record" : result ? "Current session" : "No completed result"}/><Metric label="DETECTED TRACKS" value={String(result?.tracks.length ?? (isDemo ? 1 : 0)).padStart(2,"0")} detail={isDemo ? "Demonstration data" : result ? "Analysis result" : "No result"}/><Metric label="FRAMES PROCESSED" value={String(frameCount)} detail={isDemo ? "Single test video" : result ? "Analysis result" : "Not processed"}/><Metric label="ANALYSIS STATUS" value={isDemo ? "Demo" : status === "completed" ? "Completed" : status === "processing" ? "Processing" : status === "error" ? "Error" : "Not run"} detail={analysisBackend.label}/></div>
-    <Card className="latest-analysis"><CardHeader title={result ? "Latest analysis" : video ? "Selected source video" : "Demonstration analysis"} eyebrow={result?.videoName ?? video?.file.name ?? "CAMPUS_PERIMETER_01.MP4"} action={<Badge tone={result ? "good" : video ? "warn" : "info"}>{result ? "Completed" : video ? "Not analyzed" : "Demonstration"}</Badge>}/><div className="latest-analysis-grid"><div className="overview-frame">{result?.annotatedVideoUrl ? <video src={result.annotatedVideoUrl} controls aria-label="Annotated analysis result"/> : video ? <video src={video.previewUrl} controls aria-label="Selected source video"/> : <div className="analysis-empty"><Icon name="video" size={32}/><strong>Demonstration image unavailable</strong><span>Select a prerecorded video to preview it here.</span></div>}{isDemo && <div className="frame-caption">Demonstration record · image unavailable</div>}{video && !result && <div className="frame-caption">Source preview · not analyzed</div>}</div><div className="analysis-summary"><div className="summary-heading">{isDemo ? "Demonstration result" : result ? "Analysis result" : "Awaiting analysis"}</div><div className="summary-list"><div><span>Detected track</span><strong>{track ? `Track ${track.id}` : isDemo ? "Drone ID 01" : "—"}</strong></div><div><span>Frames detected</span><strong>{detectionCount || "—"}</strong></div><div><span>Mean confidence</span><strong>{meanConfidence === null ? "—" : `${(meanConfidence * 100).toFixed(1)}%`}</strong></div><div><span>Monitoring rule</span><strong>{result?.assessment?.status ?? (isDemo ? "Persistent track" : "Not assessed")}</strong></div></div><div className="limitation"><Icon name="info" size={17}/><div><strong>Prototype scope</strong><span>Track persistence is a monitoring rule, not a threat, payload, or intent assessment.</span></div></div><Button variant="secondary" onClick={() => openPage("Tracking & Trajectory")}>View tracking data</Button></div></div></Card>
-    <div className="overview-grid practical">
-      <Card className="events-card"><CardHeader title="Recent events" eyebrow={result?.events.length ? "CURRENT ANALYSIS" : "DEMONSTRATION DATA"} action={<Button variant="ghost" onClick={() => openPage("Event Logs")}>View all <Icon name="chevron" size={14}/></Button>}/><DataTable events={result?.events.length ? result.events.slice(0,3) : undefined} interactive/></Card>
-      <Card className="system-card"><CardHeader title="System status" eyebrow="PROCESSING PIPELINE"/><div className="pipeline">{[["Detection model","YOLO11n available locally","good"],["Object tracking",analysisBackend.isConfigured ? "BoT-SORT pipeline" : "Overlap + Re-ID","good"],["Processing",analysisBackend.isConfigured ? "API" : "On device","good"],["Payload analysis","Controlled comparison","warn"]].map(([a,b,t])=><div key={a}><span><i className={`pipe-dot ${t}`}/>{a}</span><strong>{b}</strong></div>)}</div></Card>
+  const count = track?.detections.length ?? (isDemo ? 301 : 0);
+  const confidence = track?.detections.length
+    ? track.detections.reduce((sum,item)=>sum+item.confidence,0) / track.detections.length
+    : isDemo ? .852 : null;
+  const events = isDemo ? demoEvents : result?.events ?? [];
+  const state = isDemo ? "Demo data" : result ? "Completed" : status === "processing" ? "Processing"
+    : status === "error" ? "Analysis failed" : "Ready to analyze";
+  const title = isDemo ? "Flight trajectory" : result?.annotatedVideoUrl ? "Annotated result" : "Source video";
+  const openVideo = () => openPage("Video Analysis");
+  const openTracking = () => openPage("Tracking & Trajectory");
+
+  return <>
+    <section className="hero">
+      <div className="wrap stage">
+        <div className="hero-copy">
+          <div className="kicker">Drone video analysis</div>
+          <h1>Hawkeye<span>.</span></h1>
+          <p>Detect drones, trace flight paths, and review events in recorded footage.</p>
+          <div className="hero-actions">
+            <Button icon="upload" onClick={openVideo}>{video ? "Open video analysis" : "Analyze video"}</Button>
+            {(isDemo || track) && <Button variant="secondary" onClick={openTracking}>
+              {isDemo ? "Explore demo" : "View tracking"} <Icon name="arrow" size={17}/>
+            </Button>}
+          </div>
+        </div>
+        <FlightScene/>
+      </div>
+    </section>
+    <div className="wrap content overview">
+      <div className="overview-heading">
+        <div><h2>Analysis overview</h2>
+          <Badge tone={isDemo ? "info" : result ? "good" : status === "error" ? "danger" : "neutral"}>{state}</Badge>
+        </div>
+        <span className="source-name"><Icon name="file" size={15}/>{result?.videoName ?? video?.file.name ?? demoEvents[0].video}</span>
+      </div>
+      <div className="metrics-grid">
+        <Metric label="Videos processed" icon="video" value={result || isDemo ? "1" : "0"}/>
+        <Metric label="Detected tracks" icon="target" value={String(result?.tracks.length ?? (isDemo ? 1 : 0))}/>
+        <Metric label="Frames processed" icon="frames" value={String(result?.frameCount ?? (isDemo ? 301 : 0))}/>
+        <Metric label="Mean confidence" icon="pulse" value={confidence===null ? "—" : (confidence*100).toFixed(1)+"%"}/>
+      </div>
+      {isDemo && <p className="scope-note">This demo uses one test video. Confidence refers to the detected track in this clip.</p>}
+      <div className="overview-grid">
+        <Card className="overview-track">
+          <CardHeader title={title} action={(isDemo || track)
+            ? <Button variant="ghost" onClick={openTracking}>View tracking data <Icon name="arrow"/></Button>
+            : <Button variant="ghost" onClick={openVideo}>Open analysis <Icon name="arrow"/></Button>}/>
+          {isDemo ? <TrajectoryChart compact/> :
+            <video src={result?.annotatedVideoUrl ?? video?.previewUrl} controls playsInline preload="metadata"
+              aria-label={result?.annotatedVideoUrl ? "Annotated analysis result" : "Selected source video"}/>}
+          <div className="track-caption">
+            <span><Icon name="route" size={16}/>{track ? "Track "+track.id : isDemo ? "Drone ID 01" : state}</span>
+            {(track || isDemo) && <span>{count} detected frames</span>}
+          </div>
+        </Card>
+        <Card className="events-card">
+          <CardHeader title="Recent events" action={<Button variant="ghost" onClick={()=>openPage("Event Logs")}>View all <Icon name="arrow"/></Button>}/>
+          {events.length ? <div className="event-list">
+            {events.slice(0,4).map(event => <details key={event.id}>
+              <summary>
+                <span className="event-icon"><Icon name={event.status.toLowerCase().includes("persistent") ? "clock" : "target"} size={17}/></span>
+                <span><strong>{event.status}</strong><small>{event.trackId} · Frame {event.frames}</small></span>
+                <time>{event.videoTime}</time><Icon name="chevron" size={15}/>
+              </summary>
+              <div>{event.evidence ?? "No additional evidence."} Confidence {(event.confidence*100).toFixed(1)}% · {event.verification}</div>
+            </details>)}
+          </div> : <div className="compact-empty"><Icon name="list" size={24}/><strong>No events yet</strong><span>{result ? "No events were returned for this clip." : "Events will appear here after analysis."}</span></div>}
+        </Card>
+        <Card>
+          <CardHeader title="Track summary" action={<Badge>{isDemo ? "Demonstration" : state}</Badge>}/>
+          <div className="data-list">
+            <div><span>Detected track</span><strong>{track ? "Track "+track.id : isDemo ? "Drone ID 01" : "—"}</strong></div>
+            <div><span>Monitoring rule</span><strong>{result?.assessment?.status ?? (isDemo ? "Persistent track" : "Not assessed")}</strong></div>
+          </div>
+          <p className="muted">Persistence measures how long a track stays visible. It cannot establish intent, danger, or payload presence.</p>
+        </Card>
+        <Card>
+          <CardHeader title="Processing pipeline"/>
+          <div className="data-list">
+            <div><span>Detection model</span><strong>Custom YOLO11n</strong></div>
+            <div><span>Object tracking</span><strong>{analysisBackend.isConfigured ? "BoT-SORT" : "Overlap + Re-ID"}</strong></div>
+            <div><span>Processing</span><strong>{analysisBackend.label}</strong></div>
+            <div><span>Payload analysis</span><strong>Controlled comparison</strong></div>
+          </div>
+        </Card>
+      </div>
     </div>
-  </div>;
+  </>;
 }
 
 function formatFileSize(bytes: number) {
@@ -418,7 +449,7 @@ function Trajectory({ result, links, setLinks }: {
     URL.revokeObjectURL(url);
   };
   return <div className="content">
-    <div className="section-lead"><div><Badge tone={track ? "good" : "info"}>{track ? "Analysis result" : "Demonstration data"}</Badge><div className="section-title">{track ? `Track ${track.id}` : "Tracking & trajectory"}</div><p>{track ? `Coordinate data from ${result?.videoName}.` : "No analysis result is loaded. The chart below is a labelled demonstration from the single test video."}</p></div><div className="trajectory-actions">{groups.length > 1 && <select value={track?.id} onChange={event => {setSelectedTrackId(event.target.value); setCandidate(""); setHighlightFrame(null)}} aria-label="Select track">{groups.map(item => <option key={item.id} value={item.id}>Track {item.id}</option>)}</select>}<div className="view-switch"><button className={view === "trajectory" ? "active" : ""} onClick={() => setView("trajectory")}>Trajectory</button><button className={view === "detections" ? "active" : ""} onClick={() => setView("detections")}>Frame detections</button></div></div></div>
+    <div className="section-lead"><div><Badge tone={track ? "good" : "info"}>{track ? "Analysis result" : "Demonstration data"}</Badge><div className="section-title">{track ? `Track ${track.id}` : "Sample flight path"}</div><p>{track ? `Coordinate data from ${result?.videoName}.` : "No analysis result is loaded. The chart below is a labelled demonstration from the single test video."}</p></div><div className="trajectory-actions">{groups.length > 1 && <select value={track?.id} onChange={event => {setSelectedTrackId(event.target.value); setCandidate(""); setHighlightFrame(null)}} aria-label="Select track">{groups.map(item => <option key={item.id} value={item.id}>Track {item.id}</option>)}</select>}<div className="view-switch"><button className={view === "trajectory" ? "active" : ""} onClick={() => setView("trajectory")}>Trajectory</button><button className={view === "detections" ? "active" : ""} onClick={() => setView("detections")}>Frame detections</button></div></div></div>
     {track && points.length > 0 && <Card>
       <CardHeader title="Return review" eyebrow={`REVIEW ID ${track.id} · RAW TRACKS ${track.parts.map(p => p.id).join(", ")}`}/>
       {track.parts.some(part => String(result?.reidLinks?.[part.id]) === track.id) &&
@@ -475,14 +506,14 @@ function Playback({ onDuration, ...props }: React.VideoHTMLAttributes<HTMLVideoE
   </>;
 }
 
-function Logs({ result }: { result: AnalysisResult | null }) {
+function Logs({ result, demo }: { result: AnalysisResult | null; demo:boolean }) {
   const [query, setQuery] = useState("");
   const [videoFilter, setVideoFilter] = useState("");
   const [dateFilter, setDateFilter] = useState("");
   const [trackFilter, setTrackFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [expanded, setExpanded] = useState<string | null>(null);
-  const records: (AnalysisEvent | DemoEvent)[] = result?.events.length ? result.events : demoEvents;
+  const records: (AnalysisEvent | DemoEvent)[] = demo ? demoEvents : result?.events ?? [];
   const filtered = useMemo(() => records.filter(record => {
     const searchable = Object.values(record).join(" ").toLowerCase();
     return searchable.includes(query.toLowerCase())
@@ -506,15 +537,15 @@ function Logs({ result }: { result: AnalysisResult | null }) {
   const unique = (key: "video" | "trackId" | "status") => [...new Set(records.map(record => record[key]))];
   return <div className="content">
     <div className="filterbar"><div className="search large"><Icon name="search" size={16}/><input value={query} onChange={e=>setQuery(e.target.value)} aria-label="Search logs" placeholder="Search available event fields…"/></div><select value={videoFilter} onChange={e=>setVideoFilter(e.target.value)} aria-label="Filter by video"><option value="">All videos</option>{unique("video").map(value=><option key={value}>{value}</option>)}</select><input className="date-filter" type="date" value={dateFilter} onChange={e=>setDateFilter(e.target.value)} aria-label="Filter by date"/><select value={trackFilter} onChange={e=>setTrackFilter(e.target.value)} aria-label="Filter by track"><option value="">All tracks</option>{unique("trackId").map(value=><option key={value}>{value}</option>)}</select><select value={statusFilter} onChange={e=>setStatusFilter(e.target.value)} aria-label="Filter by status"><option value="">All statuses</option>{unique("status").map(value=><option key={value}>{value}</option>)}</select><Button variant="ghost" onClick={clearFilters}>Clear</Button><Button variant="secondary" onClick={exportLog} disabled={!filtered.length}>Export CSV</Button></div>
-    <Card><CardHeader title="Recorded events" eyebrow={`${filtered.length} RESULTS · ${result?.events.length ? "CURRENT ANALYSIS" : "IN-MEMORY DEMONSTRATION DATA"}`} action={<Badge tone={result?.events.length ? "good" : "info"}>{result?.events.length ? "Analysis result" : "Not persisted"}</Badge>}/>{filtered.length ? <div className="table-wrap log-table"><table><thead><tr><th>VIDEO TIME</th><th>VIDEO FILE</th><th>TRACK ID</th><th>CONFIDENCE</th><th>FRAMES</th><th>MONITORING STATUS</th><th>VERIFICATION</th><th/></tr></thead><tbody>{filtered.map(record=><Fragment key={record.id}><tr className="clickable-row" onClick={()=>setExpanded(expanded === record.id ? null : record.id)}><td>{record.videoTime}</td><td><span className="video-file"><Icon name="video" size={15}/>{record.video}</span></td><td>{record.trackId}</td><td><span className="confidence">{(record.confidence*100).toFixed(1)}%</span></td><td>{record.frames}</td><td><Badge tone={record.status.toLowerCase().includes("persistent")?"warn":"good"}>{record.status}</Badge></td><td>{record.verification}</td><td><button type="button" className="button icon" aria-label={expanded === record.id ? "Collapse event details" : "Expand event details"} aria-expanded={expanded === record.id} onClick={event => { event.stopPropagation(); setExpanded(current => current === record.id ? null : record.id); }}><Icon name="chevron" size={16}/></button></td></tr>{expanded === record.id && <tr className="event-detail-row"><td colSpan={8}><div><strong>Event evidence</strong><span>{record.evidence ?? "No additional evidence was returned for this event."}</span><small>{new Date(record.timestamp).toLocaleString()} · {record.source === "demonstration" ? "In-memory demonstration record" : "Current analysis result"}</small></div></td></tr>}</Fragment>)}</tbody></table></div> : <div className="analysis-empty"><Icon name="search" size={25}/><strong>No events match these filters</strong><span>Clear one or more filters to view available records.</span></div>}</Card>
-    <div className="log-footer"><span>Showing {filtered.length} of {records.length} events</span><span>{result?.events.length ? "Events belong to the current analysis session." : "Demonstration records are in memory and do not persist after restart."}</span></div>
+    <Card><CardHeader title="Recorded events" eyebrow={`${filtered.length} RESULTS · ${!demo ? "CURRENT SESSION" : "IN-MEMORY DEMONSTRATION DATA"}`} action={<Badge tone={!demo ? "good" : "info"}>{!demo ? "Session events" : "Demo data"}</Badge>}/>{filtered.length ? <div className="table-wrap log-table"><table><thead><tr><th>VIDEO TIME</th><th>VIDEO FILE</th><th>TRACK ID</th><th>CONFIDENCE</th><th>FRAMES</th><th>MONITORING STATUS</th><th>VERIFICATION</th><th/></tr></thead><tbody>{filtered.map(record=><Fragment key={record.id}><tr className="clickable-row" onClick={()=>setExpanded(expanded === record.id ? null : record.id)}><td>{record.videoTime}</td><td><span className="video-file"><Icon name="video" size={15}/>{record.video}</span></td><td>{record.trackId}</td><td><span className="confidence">{(record.confidence*100).toFixed(1)}%</span></td><td>{record.frames}</td><td><Badge tone={record.status.toLowerCase().includes("persistent")?"warn":"good"}>{record.status}</Badge></td><td>{record.verification}</td><td><button type="button" className="button icon" aria-label={expanded === record.id ? "Collapse event details" : "Expand event details"} aria-expanded={expanded === record.id} onClick={event => { event.stopPropagation(); setExpanded(current => current === record.id ? null : record.id); }}><Icon name="chevron" size={16}/></button></td></tr>{expanded === record.id && <tr className="event-detail-row"><td colSpan={8}><div><strong>Event evidence</strong><span>{record.evidence ?? "No additional evidence was returned for this event."}</span><small>{new Date(record.timestamp).toLocaleString()} · {record.source === "demonstration" ? "In-memory demonstration record" : "Current analysis result"}</small></div></td></tr>}</Fragment>)}</tbody></table></div> : <div className="analysis-empty"><Icon name="search" size={25}/><strong>{records.length ? "No events match these filters" : "No events yet"}</strong><span>{records.length ? "Clear one or more filters to view available records." : "No events are available for the selected video."}</span></div>}</Card>
+    <div className="log-footer"><span>Showing {filtered.length} of {records.length} events</span><span>{!demo ? "Events belong to the current analysis session." : "Demonstration records are in memory and do not persist after restart."}</span></div>
   </div>;
 }
 
 function ModelInfo() {
   const tech = [["Detection model","Custom-trained YOLO11n","Supported class: drone"],["Tracking method",analysisBackend.isConfigured ? "BoT-SORT" : "Overlap + Re-ID","Estimates track continuity within a clip"],["Video processing","OpenCV","Frame extraction and annotation"],["Analysis scripts","Python","Detection, tracking, and statistics"],["Movement export","CSV","drone_movement.csv"],["Visualization","Matplotlib","Offline trajectory plots"]];
   return <div className="content">
-    <div className="model-hero"><div><Badge tone="info">Prototype pipeline</Badge><div className="section-title">Dataset & Model Information</div><p>Technical configuration and transparent scope documentation for the academic prototype.</p></div><div className="model-mark">Y11<span>n</span></div></div>
+    <div className="model-hero"><div><Badge tone="info">Prototype pipeline</Badge><div className="section-title">Detection pipeline</div><p>Technical configuration and transparent scope documentation for the academic prototype.</p></div><div className="model-mark">Y11<span>n</span></div></div>
     <div className="split-grid"><Card><CardHeader title="Technical stack" eyebrow="IMPLEMENTED"/><div className="tech-list">{tech.map(([a,b,c])=><div key={a}><div><span>{a}</span><strong>{b}</strong></div><p>{c}</p><Badge tone="good">Available</Badge></div>)}</div></Card><div className="right-stack"><Card><CardHeader title="Evaluation status" eyebrow="MODEL METRICS"/><div className="empty-metrics"><Icon name="database" size={24}/><strong>No aggregate evaluation metrics</strong><p>Precision, recall, and mAP should only be shown when validated evaluation results are available.</p></div></Card><Card><CardHeader title="Test coverage" eyebrow="CURRENT SCOPE"/><div className="test-stat"><strong>01</strong><span>video tested</span></div><div className="data-list"><div><span>Total frames</span><strong>301</strong></div><div><span>Lighting condition</span><strong>Daylight</strong></div><div><span>Tracked objects</span><strong>1 drone</strong></div></div></Card></div></div>
     <Card><CardHeader title="Development roadmap" eyebrow="PLANNED CAPABILITIES"/><div className="roadmap">{["Payload / attached-object detector","Multi-frame attachment verification","Restricted-zone monitoring","Persistent event database","End-to-end Python integration","Multi-video and difficult-light evaluation"].map((x,i)=><div key={x}><span>{String(i+1).padStart(2,"0")}</span><strong>{x}</strong><Badge>{i<2?"Next stage":"Planned"}</Badge></div>)}</div></Card>
   </div>;
@@ -542,7 +573,7 @@ function Settings({ settings, onSave }: { settings: AnalysisSettings; onSave: (s
 
 function App() {
   const [page, setPage] = useState<Page>("Overview");
-  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const transition = usePageMotion(page);
   const [selectedVideo, setSelectedVideo] = useState<SelectedVideo | null>(null);
   const [analysisStatus, setAnalysisStatus] = useState<AnalysisStatus>("idle");
   const activeAnalysis = useRef<AbortController | null>(null);
@@ -646,12 +677,26 @@ function App() {
   };
   const navigate = (nextPage: Page) => {
     setPage(nextPage);
-    setMobileNavOpen(false);
+    window.scrollTo({top:0,behavior:"instant"});
   };
   const content = page === "Overview" ? <Overview openPage={navigate} video={selectedVideo} status={analysisStatus} result={analysisResult}/> : page === "Video Analysis" ? <VideoAnalysis progress={progress} video={selectedVideo} status={analysisStatus} result={analysisResult} settings={settings} onSelectVideo={selectVideo} onReset={resetVideo} onRun={runAnalysis} stage={analysisStage} requestError={requestError} onDuration={duration => {
     if (Number.isFinite(duration)) setSelectedVideo(current => current && { ...current, duration });
-  }}/> : page === "Tracking & Trajectory" ? <Trajectory result={analysisResult} links={links} setLinks={setLinks}/> : page === "Payload Assessment" ? <><Parcel src={selectedVideo?.previewUrl} choose={() => navigate("Video Analysis")}/>{analysisResult?.assessment && <TrackSummary result={analysisResult}/>}</> : page === "Event Logs" ? <Logs result={analysisResult}/> : page === "Dataset & Model" ? <ModelInfo/> : <Settings settings={settings} onSave={setSettings}/>;
-  return <div className="app"><Sidebar active={page} setActive={navigate} open={mobileNavOpen}/>{mobileNavOpen && <button className="mobile-scrim" onClick={() => setMobileNavOpen(false)} aria-label="Close navigation"/>}<main><Header page={page} theme={theme} setTheme={setTheme} video={selectedVideo} status={analysisStatus} onMenu={() => setMobileNavOpen(true)}/><div key={page} className="page-transition">{content}</div></main></div>;
+  }}/> : page === "Tracking & Trajectory" ? <Trajectory result={analysisResult} links={links} setLinks={setLinks}/> : page === "Payload Assessment" ? <><Parcel src={selectedVideo?.previewUrl} choose={() => navigate("Video Analysis")}/>{analysisResult?.assessment && <TrackSummary result={analysisResult}/>}</> : page === "Event Logs" ? <Logs result={analysisResult} demo={!selectedVideo && !analysisResult}/> : page === "Dataset & Model" ? <ModelInfo/> : <Settings settings={settings} onSave={setSettings}/>;
+  return <div className="app">
+    <Header page={page} navigate={navigate} theme={theme} setTheme={setTheme}/>
+    <main>
+      <div ref={transition} key={page} className="page-transition">
+        {page === "Overview" ? content : <div className="wrap workspace">
+          <div className="workspace-title">
+            <h1>{page}</h1>
+            {selectedVideo && <span className="source-name"><Icon name="file" size={15}/>{selectedVideo.file.name}</span>}
+          </div>
+          {content}
+        </div>}
+      </div>
+    </main>
+    <footer className="wrap"><span>Hawkeye · Academic prototype</span><span>{analysisBackend.label}</span></footer>
+  </div>;
 }
 
 export default App;
