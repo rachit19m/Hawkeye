@@ -439,3 +439,8 @@ th {font:500 11px var(--mono);color:var(--muted);background:var(--surface-2);pos
 @media(prefers-reduced-motion:reduce) {
   .app *, .app *::before, .app *::after {animation:none!important;transition:none!important}
 }
+
+.manual-review,.manual-list {width:100%;min-width:0;margin-top:16px;border-top:1px solid var(--border);padding-top:16px;color:var(--text)}
+.manual-review canvas {margin-block:12px;border-radius:8px;display:block}
+.manual-pin {position:absolute;pointer-events:none;transform:translate(-50%,-50%);width:20px;height:20px;border:2px solid #ffbd45;border-radius:50%;box-shadow:0 0 0 1px #152033,inset 0 0 0 1px #152033}
+.manual-review [role=status] {margin-top:8px;color:var(--muted)}

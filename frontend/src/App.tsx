@@ -1,3 +1,4 @@
+import ManualReview, {type ReviewProps} from "./ManualReview";
 import { Account, History, useHistory, localOnly, type Entry } from "./history";
 import { gsap } from "gsap";
 import FlightScene from "./FlightScene";
@@ -332,7 +333,7 @@ function formatFileSize(bytes: number) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function VideoAnalysis({ progress, video, status, result, settings, onSelectVideo, onReset, onRun, stage, requestError, onDuration }: { video: SelectedVideo | null; status: AnalysisStatus; result: AnalysisResult | null; settings: AnalysisSettings; onSelectVideo: (file: File) => void; onReset: () => void; onRun: () => void; progress: number; stage: AnalysisStage; requestError: string | null; onDuration: (duration: number) => void }) {
+function VideoAnalysis({ marks, saveMarks, progress, video, status, result, settings, onSelectVideo, onReset, onRun, stage, requestError, onDuration }: ReviewProps & { video: SelectedVideo | null; status: AnalysisStatus; result: AnalysisResult | null; settings: AnalysisSettings; onSelectVideo: (file: File) => void; onReset: () => void; onRun: () => void; progress: number; stage: AnalysisStage; requestError: string | null; onDuration: (duration: number) => void }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [message, setMessage] = useState<string | null>(null);
   const processing = status === "processing";
@@ -381,7 +382,7 @@ function VideoAnalysis({ progress, video, status, result, settings, onSelectVide
         {previewSource ? <div className="source-video-wrap">
             {failedPreview === previewSource
               ? <div><p role="status">This browser could not play the video. {showingAnnotated ? "Download it to open in a media player." : result ? "Try the annotated result to view the processed clip." : "You can still submit it for analysis."}</p><Button variant="secondary" onClick={() => setFailedPreview(null)}>Retry playback</Button></div>
-              : <Playback key={previewSource} className="source-video" src={previewSource} controls playsInline preload="metadata"
+              : <Playback marks={marks} saveMarks={showingAnnotated?undefined:saveMarks} key={previewSource} className="source-video" src={previewSource} controls playsInline preload="metadata"
                   aria-label={showingAnnotated ? "Annotated analysis video" : "Selected source video"}
                   onError={() => setFailedPreview(previewSource)}
                   onDuration={showingAnnotated ? undefined : onDuration}/>}
@@ -392,7 +393,7 @@ function VideoAnalysis({ progress, video, status, result, settings, onSelectVide
           </div> : <div className="analysis-empty"><Icon name="video" size={28}/><strong>No video selected</strong><span>Select a prerecorded video to preview it here.</span></div>}
       </Card>
       <div className="right-stack">
-        <Card><CardHeader title="Detection result" eyebrow={track ? `TRACK ${track.id}` : "NO RESULT"}/>{track && lastDetection ? <><div className="detection-score"><div><span>MEAN CONFIDENCE</span><strong>{((meanConfidence ?? 0) * 100).toFixed(1)}%</strong></div></div><div className="data-list"><div><span>Last centre coordinate</span><strong>{lastDetection.x.toFixed(0)} × {lastDetection.y.toFixed(0)} px</strong></div><div><span>Frame range</span><strong>{track.detections[0]?.frame ?? "—"}–{lastDetection.frame}</strong></div><div><span>Detection count</span><strong>{track.detections.length}</strong></div><div><span>Track ID</span><strong>{track.id}</strong></div></div></> : <div className="compact-empty"><Icon name="target" size={22}/><strong>No detection result</strong><span>Results appear only after Hawkeye processes a video.</span></div>}</Card>
+        <Card><CardHeader title="Detection result" eyebrow={track ? `TRACK ${track.id}` : "NO RESULT"}/>{track && lastDetection ? <><div className="detection-score"><div><span>MEAN CONFIDENCE</span><strong>{((meanConfidence ?? 0) * 100).toFixed(1)}%</strong></div></div><div className="data-list"><div><span>Last centre coordinate</span><strong>{lastDetection.x.toFixed(0)} × {lastDetection.y.toFixed(0)} px</strong></div><div><span>Frame range</span><strong>{track.detections[0]?.frame ?? "—"}–{lastDetection.frame}</strong></div><div><span>Detection count</span><strong>{track.detections.length}</strong></div><div><span>Track ID</span><strong>{track.id}</strong></div></div></> : <div className="compact-empty"><Icon name="target" size={22}/><strong>{result?"No AI detections":"No detection result"}</strong><span>{result?"No detection reached the selected threshold. A drone may still be visible.":"Results appear only after Hawkeye processes a video."}</span></div>}</Card>
         <Card><CardHeader title="Analysis configuration" eyebrow="PIPELINE"/><div className="data-list"><div><span>Detection model</span><strong>Custom YOLO11n</strong></div><div><span>Tracking method</span><strong>{analysisBackend.isConfigured ? "BoT-SORT" : "Overlap + Re-ID"}</strong></div><div><span>Confidence threshold</span><strong>{(result?.analysisOptions ?? settings).confidenceThreshold.toFixed(2)}</strong></div><div><span>Persistence threshold</span><strong>{(result?.analysisOptions ?? settings).persistenceFrames} frames</strong></div></div></Card>
       </div>
     </div>
@@ -476,7 +477,7 @@ function TrackSummary({ result }: { result: AnalysisResult | null }) {
   </div>;
 }
 
-function Playback({ onDuration, ...props }: React.VideoHTMLAttributes<HTMLVideoElement> & { onDuration?: (seconds: number) => void }) {
+function Playback({ marks, saveMarks, onDuration, ...props }: ReviewProps & React.VideoHTMLAttributes<HTMLVideoElement> & { onDuration?: (seconds: number) => void }) {
   const ref = useRef<HTMLVideoElement>(null);
   const [rate, setRate] = useState(1);
   const [resolution, setResolution] = useState("");
@@ -490,6 +491,7 @@ function Playback({ onDuration, ...props }: React.VideoHTMLAttributes<HTMLVideoE
     }}>
       {[0.25, 0.5, 1, 1.5, 2].map(n => <option key={n} value={n}>{n}×</option>)}
     </select></label> {resolution}
+    <ManualReview video={ref} marks={marks} saveMarks={saveMarks}/>
   </>;
 }
 
@@ -701,7 +703,7 @@ function Workspace({uid}:{uid:string}) {
       if(entry.id===runId) resetVideo();
     }).catch(()=>{});
   }
-  const content = page === "Overview" ? <Overview runs={runs} openPage={navigate} video={selectedVideo} status={analysisStatus} result={analysisResult}/> : page === "Video Analysis" ? <VideoAnalysis progress={progress} video={selectedVideo} status={analysisStatus} result={analysisResult} settings={settings} onSelectVideo={selectVideo} onReset={resetVideo} onRun={runAnalysis} stage={analysisStage} requestError={requestError} onDuration={duration => {
+  const content = page === "Overview" ? <Overview runs={runs} openPage={navigate} video={selectedVideo} status={analysisStatus} result={analysisResult}/> : page === "Video Analysis" ? <VideoAnalysis marks={current?.marks??[]} saveMarks={current && selectedVideo ? marks=>update({...current,marks}):undefined} progress={progress} video={selectedVideo} status={analysisStatus} result={analysisResult} settings={settings} onSelectVideo={selectVideo} onReset={resetVideo} onRun={runAnalysis} stage={analysisStage} requestError={requestError} onDuration={duration => {
     if (Number.isFinite(duration)) setSelectedVideo(current => current && { ...current, duration });
   }}/> : page === "Tracking & Trajectory" ? <Trajectory result={analysisResult} links={links} setLinks={value=>{setLinks(value);if(current)void update({...current,links:Array.from(value)})}}/> : page === "Payload Assessment" ? <><Parcel save={current ? measurements=>{void update({...current,measurements})}:undefined} src={selectedVideo?.previewUrl} choose={() => navigate("Video Analysis")}/>{analysisResult?.assessment && <TrackSummary result={analysisResult}/>}</> : page === "Event Logs" ? <History runs={runs} open={restore} remove={remove} update={update} events={<Logs records={records}/>}/> : page === "Dataset & Model" ? <ModelInfo/> : <Settings settings={settings} onSave={setSettings}/>;
   return <div className="app">
