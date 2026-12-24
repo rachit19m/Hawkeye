@@ -1,3 +1,4 @@
+import {ManualList, type Mark} from "./ManualReview";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createClient } from "@supabase/supabase-js";
 import type { AnalysisResult } from "./services/analysis";
@@ -14,6 +15,7 @@ export type Entry = {
   original?: File;
   annotated?: Blob;
   measurements?: object;
+  marks?: Mark[];
 };
 
 export function Account({children}:{children:(uid:string)=>ReactNode}) {
@@ -128,6 +130,7 @@ export function History({runs,open,update,remove,events}:{
             <button className="button secondary" onClick={()=>remove(entry)}>Delete</button>
           </div></div>
           <small>Confidence threshold {r.analysisOptions.confidenceThreshold} · Persistence {r.analysisOptions.persistenceFrames} frames · {entry.original?"Video saved":"Results only"}</small>
+          {entry.marks?.length ? <ManualList marks={entry.marks}/> : null}
           {entry.measurements && <details><summary>Parcel measurements</summary><pre style={{whiteSpace:"pre-wrap"}}>{JSON.stringify(entry.measurements,null,2)}</pre></details>}
         </section>
       })}
