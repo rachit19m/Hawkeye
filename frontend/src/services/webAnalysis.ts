@@ -1,3 +1,4 @@
+import { background, foreground, gray, motionGaps, trace, type Center, type MotionEstimate } from "./motion";
 import { TrackEvidence, associate, duplicate, isolated, updateMotion, type Box } from "./association";
 import * as ort from "onnxruntime-web/wasm";
 import wasm from "../../node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm?url";
@@ -81,6 +82,7 @@ export async function webAnalysis({video,settings,signal,onStage,onProgress}:Ana
   const small=compact.getContext("2d",{willReadFrequently:true})!;
   small.imageSmoothingQuality="high";
   const frameTimes:number[]=[],audit:string[][]=[];
+  const samples:Uint8Array[]=[];
   let firstTime=0,extraUntil=0,nextProbe=0;
   async function detect(image:Uint8ClampedArray,frame:number,packed:boolean,boxes:Box[]){
     const n=640*640,data=new Float32Array(3*n);
@@ -117,6 +119,7 @@ export async function webAnalysis({video,settings,signal,onStage,onProgress}:Ana
       const seconds=time;
       frameTimes.push(seconds);
       const image=ctx.getImageData(0,0,640,640).data;
+      if(samples.length<7&&seconds>=duration*(samples.length+1)/8)samples.push(gray(image));
       const boxes:Box[]=[];
       await detect(image,frame,false,boxes);
       const full=boxes.length;
@@ -159,13 +162,50 @@ export async function webAnalysis({video,settings,signal,onStage,onProgress}:Ana
   const confirmed=tracks.filter(t=>t.evidence.confirmed(rows.length));
   const ids=new Set(confirmed.map(t=>t.id));
   const links=match(confirmed);
+  onStage?.("loading");
+  const estimates=new Map<number,MotionEstimate>();
+  const gaps=motionGaps(confirmed,frameTimes,scale);
+  if(gaps.length&&samples.length===7){
+    const bg=background(samples);
+    const centers:Center[][]=rows.map(()=>[]);
+    const needed=new Set<number>();
+    for(const {left,right} of gaps){
+      for(let j=left.point.frame+1;j<right.point.frame;j++)needed.add(j);
+    }
+    let i=0;
+    for await(const sample of sink.samples()){
+      try{
+        signal?.throwIfAborted();
+        if(i>gaps[gaps.length-1].right.point.frame)break;
+        if(needed.has(i)){
+          ctx.fillStyle="#727272";ctx.fillRect(0,0,640,640);
+          sample.draw(ctx,dx,dy,w*scale,h*scale);
+          const pixels=gray(ctx.getImageData(0,0,640,640).data);
+          centers[i]=foreground(bg,pixels).map(p=>({x:(p.x-dx)/scale,y:(p.y-dy)/scale}));
+        }
+        i++;
+      }finally{sample.close()}
+    }
+    for(const gap of gaps){
+      const points=trace(gap,centers,frameTimes,scale);
+      if(!points.length)continue;
+      const a=gap.left.id,b=gap.right.id,id=links[a]??Number(a);
+      if(a!==b){
+        if(links[b]&&links[b]!==id)continue;
+        for(const key in links)if(links[key]===Number(b))links[key]=id;
+        links[b]=id;
+      }
+      for(const point of points)estimates.set(point.frame,{...point,id:String(id)});
+    }
+  }
   const report=["frame,seconds,scale,isolated,center_x,center_y,width,height,confidence,raw_id,output_id"];
   for(const [i,row] of rows.entries()){
     if(!row.length)report.push([i,frameTimes[i],"none","","","","","","","",""].join(","));
     row.forEach(({id,point:p},j)=>report.push([i,frameTimes[i],audit[i][j],p.x,p.y,p.width,p.height,p.confidence,id,ids.has(id)?links[id]??id:""].join(",")));
+    const motion=estimates.get(i);
+    if(motion)report.push([i,frameTimes[i],"motion","",motion.x,motion.y,motion.width,motion.height,"","",motion.id].join(","));
     rows[i]=row.filter(r=>ids.has(r.id));
   }
-  onStage?.("loading");
   let annotatedVideoUrl:string|undefined;
   if(typeof VideoEncoder!=="undefined"&&confirmed.length){
     const target=new BufferTarget(),out=new Output({format:new WebMOutputFormat(),target});
@@ -182,11 +222,14 @@ export async function webAnalysis({video,settings,signal,onStage,onProgress}:Ana
           signal?.throwIfAborted();
           if(!i)first=sample.timestamp;
           sample.draw(draw,0,0,view.width,view.height);
-          for(const {id,point:p} of rows[i++]){
+          const motion=estimates.get(i);
+          const overlays:{id:string;point:Box|MotionEstimate}[]=rows[i++].slice();
+          if(motion)overlays.push({id:motion.id,point:motion});
+          for(const {id,point:p} of overlays){
             const x=(p.x-p.width/2)*factor,y=(p.y-p.height/2)*factor;
-            draw.strokeStyle="#4be6c1";draw.lineWidth=2;draw.strokeRect(x,y,p.width*factor,p.height*factor);
+            draw.strokeStyle=p===motion?"#ffcc66":"#4be6c1";draw.lineWidth=2;draw.strokeRect(x,y,p.width*factor,p.height*factor);
             draw.font="bold 15px sans-serif";
-            const label=links[id]?`ID ${links[id]} · estimated (raw ${id})`:`ID ${id}`;
+            const label=p===motion?`ID ${id} · motion estimate`:links[id]?`ID ${links[id]} · estimated (raw ${id})`:`ID ${id}`;
             const left=Math.max(0,Math.min(x,view.width-draw.measureText(label).width-8)),top=Math.max(0,y-22);
             draw.fillStyle="#111";draw.fillRect(left,top,draw.measureText(label).width+8,22);
             draw.fillStyle="#fff";draw.fillText(label,left+4,top+16);
@@ -204,7 +247,7 @@ export async function webAnalysis({video,settings,signal,onStage,onProgress}:Ana
   const status=(count:number)=>count>=threshold?"TRACK PERSISTENT":"SHORT TRACK";
   const primary=confirmed[0]?.detections.length;
   return {id:timestamp,videoName:video.name,processedAt:timestamp,frameCount:rows.length,analysisOptions:settings,
-    frameTimes,auditCsvUrl:URL.createObjectURL(new Blob([report.join("\n")],{type:"text/csv"})),
+    frameTimes,motionEstimates:[...estimates.values()],auditCsvUrl:URL.createObjectURL(new Blob([report.join("\n")],{type:"text/csv"})),
     annotatedVideoUrl,movementCsvUrl:URL.createObjectURL(new Blob([csv.join("\n")],{type:"text/csv"})),
     reidLinks:links,tracks:confirmed.map(({id,detections})=>({id,detections})),
     assessment:primary?{status:status(primary),persistent:primary>=threshold,detectedFrames:primary,thresholdFrames:threshold}:undefined,
