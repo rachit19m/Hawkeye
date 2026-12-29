@@ -1,7 +1,13 @@
 import type { DetectionPoint } from "./analysis"
 
 export type Box = DetectionPoint & { width: number; height: number }
-type Motion = { last: Box; time: number; vx: number; vy: number }
+type Motion = {
+  last: Box
+  time: number
+  vx: number
+  vy: number
+  detections?: readonly DetectionPoint[]
+}
 
 export function duplicate(a: Box, b: Box) {
   const span = (x: number, w: number, y: number, h: number) =>
@@ -76,6 +82,19 @@ function affinity(t: Motion, b: Box, time: number) {
   return 2.2 - error - 0.25 * (ratio - 1) - dt
 }
 
+// A turn can invalidate the velocity estimate or briefly show a narrow profile.
+// Only recover an established track when both the location and scale still fit.
+function nearLastCenter(a: Box, b: Box) {
+  const span = Math.min(Math.hypot(a.width, a.height), Math.hypot(b.width, b.height))
+  return Math.hypot(a.x - b.x, a.y - b.y) <= 0.38 * span
+}
+
+function compatibleTurn(a: Box, b: Box) {
+  const scale = Math.hypot(a.width, a.height) / Math.hypot(b.width, b.height)
+  const area = (a.width * a.height) / (b.width * b.height)
+  return scale >= 0.65 && scale <= 1.54 && area >= 0.3 && area <= 3.33
+}
+
 // Rectangular Hungarian assignment. Each observation can choose an unused
 // track or a zero-weight dummy column. No observation is fabricated in gaps.
 export function associate<T extends Motion>(
@@ -131,15 +150,33 @@ export function associate<T extends Motion>(
     const i = owner[j + 1] - 1
     if (i >= 0 && weights[i][j] > 0) result[i] = track
   })
+  // Respect all original matches. Count even matched neighbors when checking
+  // ambiguity, so a crowded crossing cannot trigger the turn fallback.
+  const assigned = new Set(result)
+  boxes.forEach((box, i) => {
+    if (result[i]) return
+    const nearby = active.filter((t) => nearLastCenter(t.last, box))
+    if (nearby.length !== 1) return
+    const track = nearby[0]
+    const gap = time - track.time
+    if (assigned.has(track) || (track.detections?.length ?? 0) < 3 ||
+        gap <= 0 || gap > 0.3 || !compatibleTurn(track.last, box)) return
+    if (boxes.some((other, j) => i !== j && nearLastCenter(track.last, other))) return
+    result[i] = track
+    assigned.add(track)
+  })
   return result
 }
 
 export function updateMotion(t: Motion, b: Box, time: number) {
   const dt = time - t.time
   if (dt > 0) {
-    const weight = dt > 0.15 ? 1 : 0.6
-    t.vx = (1 - weight) * t.vx + (weight * (b.x - t.last.x)) / dt
-    t.vy = (1 - weight) * t.vy + (weight * (b.y - t.last.y)) / dt
+    const dx = b.x - t.last.x, dy = b.y - t.last.y
+    const reversed = dx * t.vx + dy * t.vy < 0 &&
+      Math.hypot(dx - t.vx * dt, dy - t.vy * dt) > 0.5 * Math.hypot(b.width, b.height)
+    const weight = dt > 0.15 || reversed ? 1 : 0.6
+    t.vx = (1 - weight) * t.vx + (weight * dx) / dt
+    t.vy = (1 - weight) * t.vy + (weight * dy) / dt
   }
   t.last = b
   t.time = time
