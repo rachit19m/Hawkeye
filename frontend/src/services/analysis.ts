@@ -44,6 +44,7 @@ export type AnalysisResult = {
   annotatedVideoUrl?: string;
   movementCsvUrl?: string;
   frameTimes?: number[];
+  motionEstimates?: import("./motion").MotionEstimate[];
   fps?: number;
   auditCsvUrl?: string;
   trajectoryImageUrl?: string;

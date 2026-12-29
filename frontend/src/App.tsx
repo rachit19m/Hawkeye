@@ -356,6 +356,8 @@ function VideoAnalysis({ marks, saveMarks, progress, video, status, result, sett
     }
     return frames;
   },[result]);
+  const motionByFrame=useMemo(()=>new Map(result?.motionEstimates?.map(p=>[p.frame,p.id])),[result]);
+  const motionId=motionByFrame.get(frame);
   const ids=visible.get(frame)??[];
   const trackLabel=(id:string)=>result?.reidLinks?.[id]
     ? "ID "+result.reidLinks[id]+" (estimated, raw "+id+")" : "ID "+id;
@@ -435,9 +437,10 @@ function VideoAnalysis({ marks, saveMarks, progress, video, status, result, sett
                 {result.tracks.map(t=><option key={t.id} value={t.id}>{trackLabel(t.id)} · {t.detections.length} frames</option>)}
               </select>
             </label>}
-            {(result.frameTimes||result.fps) && <span>Frame {frame} · {ids.length?ids.map(trackLabel).join(", "):"No confirmed boxes"}</span>}
+            {(result.frameTimes||result.fps) && <span>Frame {frame} · {motionId?"ID "+motionId+" · motion estimate":ids.length?ids.map(trackLabel).join(", "):"No confirmed boxes"}</span>}
+            {!!result.motionEstimates?.length && <small>Amber boxes mark {result.motionEstimates.length} motion estimates between detections. Estimates appear in the frame audit with no confidence score and are excluded from detection statistics and trajectory data.</small>}
             {result.auditCsvUrl && <><a href={result.auditCsvUrl.startsWith("blob:")?result.auditCsvUrl:result.auditCsvUrl+"?download=true"} download="hawkeye-frame-audit.csv">Download frame audit CSV</a>
-              <small>Each row shows a detector candidate. A blank output ID means the box was withheld. “None” means no candidate passed the threshold.</small></>}
+              <small>Detector rows show model candidates. A blank output ID means the box was withheld. “None” means no candidate passed the threshold.</small></>}
           </div>}{track && lastDetection ? <><div className="detection-score"><div><span>MEAN CONFIDENCE</span><strong>{((meanConfidence ?? 0) * 100).toFixed(1)}%</strong></div></div><div className="data-list"><div><span>Last centre coordinate</span><strong>{lastDetection.x.toFixed(0)} × {lastDetection.y.toFixed(0)} px</strong></div><div><span>Frame range</span><strong>{track.detections[0]?.frame ?? "—"}–{lastDetection.frame}</strong></div><div><span>Detection count</span><strong>{track.detections.length}</strong></div><div><span>Track ID</span><strong>{track.id}</strong></div></div></> : <div className="compact-empty"><Icon name="target" size={22}/><strong>{result?"No AI detections":"No detection result"}</strong><span>{result?"No track passed the confidence and consistency checks. A drone may still be visible.":"Results appear only after Hawkeye processes a video."}</span></div>}</Card>
         <Card><CardHeader title="Analysis configuration" eyebrow="PIPELINE"/><div className="data-list"><div><span>Detection model</span><strong>Custom YOLO11n</strong></div><div><span>Tracking method</span><strong>{analysisBackend.isConfigured ? "BoT-SORT" : "Motion + Re-ID"}</strong></div><div><span>Confidence threshold</span><strong>{(result?.analysisOptions ?? settings).confidenceThreshold.toFixed(2)}</strong></div><div><span>Persistence threshold</span><strong>{(result?.analysisOptions ?? settings).persistenceFrames} frames</strong></div></div></Card>
       </div>
