@@ -309,7 +309,7 @@ function Overview({ openPage, video, status, result, runs }: { runs:Entry[];
         <Card>
           <CardHeader title="Track summary" action={<Badge>{state}</Badge>}/>
           <div className="data-list">
-            <div><span>Detected track</span><strong>{track ? "Track "+track.id : "—"}</strong></div>
+            <div><span>First track in clip</span><strong>{track ? "Track "+track.id : "—"}</strong></div>
             <div><span>Monitoring rule</span><strong>{result?.assessment?.status ?? "Not assessed"}</strong></div>
           </div>
           <p className="muted">Persistence measures how long a track stays visible. It cannot establish intent, danger, or payload presence.</p>
@@ -318,7 +318,7 @@ function Overview({ openPage, video, status, result, runs }: { runs:Entry[];
           <CardHeader title="Processing pipeline"/>
           <div className="data-list">
             <div><span>Detection model</span><strong>Custom YOLO11n</strong></div>
-            <div><span>Object tracking</span><strong>{analysisBackend.isConfigured ? "BoT-SORT" : "Overlap + Re-ID"}</strong></div>
+            <div><span>Object tracking</span><strong>{analysisBackend.isConfigured ? "BoT-SORT" : "Motion + Re-ID"}</strong></div>
             <div><span>Processing</span><strong>{analysisBackend.label}</strong></div>
             <div><span>Payload analysis</span><strong>Controlled comparison</strong></div>
           </div>
@@ -343,7 +343,41 @@ function VideoAnalysis({ marks, saveMarks, progress, video, status, result, sett
   const showingAnnotated = Boolean(annotatedUrl && sourceForResult !== annotatedUrl);
   const previewSource = showingAnnotated ? annotatedUrl : video?.previewUrl;
   const stageLabel = !analysisBackend.isConfigured ? { uploading: "Loading drone model", processing: "Analyzing on device · "+progress+"%", loading: "Preparing results" }[stage] : { uploading: "Uploading video", processing: "Analyzing video", loading: "Loading results" }[stage];
-  const track = result?.tracks[0];
+  const [choice,setChoice]=useState("");
+  const [frame,setFrame]=useState(0);
+  const resume=useRef(0);
+  useEffect(()=>{setChoice("");setFrame(0);resume.current=0},[result,video?.previewUrl]);
+  const visible=useMemo(()=>{
+    const frames=new Map<number,string[]>();
+    for(const t of result?.tracks??[])for(const p of t.detections){
+      const ids=frames.get(p.frame)??[];
+      ids.push(t.id);
+      frames.set(p.frame,ids);
+    }
+    return frames;
+  },[result]);
+  const ids=visible.get(frame)??[];
+  const trackLabel=(id:string)=>result?.reidLinks?.[id]
+    ? "ID "+result.reidLinks[id]+" (estimated, raw "+id+")" : "ID "+id;
+  const track = result?.tracks.find(t=>t.id===choice)??result?.tracks[0];
+  const event=result?.events.find(e=>e.trackId==="Track "+track?.id);
+  const assessment=track===result?.tracks[0]?result?.assessment:event&&result?{
+    status:event.status,detectedFrames:event.frames,thresholdFrames:result.analysisOptions.persistenceFrames,
+    explanation:undefined
+  }:undefined;
+  function playbackTime(seconds:number){
+    resume.current=seconds;
+    const times=result?.frameTimes;
+    if(times?.length){
+      let lo=0,hi=times.length;
+      while(lo+1<hi){
+        const mid=(lo+hi)>>1;
+        if(times[mid]<=seconds+.0005)lo=mid;
+        else hi=mid;
+      }
+      setFrame(lo);
+    }else if(result?.fps)setFrame(Math.min(result.frameCount-1,Math.floor(seconds*result.fps+.001)));
+  }
   const lastDetection = track?.detections.at(-1);
   const meanConfidence = track?.detections.length ? track.detections.reduce((sum, item) => sum + item.confidence, 0) / track.detections.length : null;
 
@@ -382,7 +416,8 @@ function VideoAnalysis({ marks, saveMarks, progress, video, status, result, sett
         {previewSource ? <div className="source-video-wrap">
             {failedPreview === previewSource
               ? <div><p role="status">This browser could not play the video. {showingAnnotated ? "Download it to open in a media player." : result ? "Try the annotated result to view the processed clip." : "You can still submit it for analysis."}</p><Button variant="secondary" onClick={() => setFailedPreview(null)}>Retry playback</Button></div>
-              : <Playback marks={marks} saveMarks={showingAnnotated?undefined:saveMarks} key={previewSource} className="source-video" src={previewSource} controls playsInline preload="metadata"
+              : <Playback marks={marks} saveMarks={showingAnnotated?undefined:saveMarks} key={previewSource} className="source-video"
+                  onFrameTime={playbackTime} resumeAt={resume.current} src={previewSource} controls playsInline preload="metadata"
                   aria-label={showingAnnotated ? "Annotated analysis video" : "Selected source video"}
                   onError={() => setFailedPreview(previewSource)}
                   onDuration={showingAnnotated ? undefined : onDuration}/>}
@@ -393,12 +428,22 @@ function VideoAnalysis({ marks, saveMarks, progress, video, status, result, sett
           </div> : <div className="analysis-empty"><Icon name="video" size={28}/><strong>No video selected</strong><span>Select a prerecorded video to preview it here.</span></div>}
       </Card>
       <div className="right-stack">
-        <Card><CardHeader title="Detection result" eyebrow={track ? `TRACK ${track.id}` : "NO RESULT"}/>{track && lastDetection ? <><div className="detection-score"><div><span>MEAN CONFIDENCE</span><strong>{((meanConfidence ?? 0) * 100).toFixed(1)}%</strong></div></div><div className="data-list"><div><span>Last centre coordinate</span><strong>{lastDetection.x.toFixed(0)} × {lastDetection.y.toFixed(0)} px</strong></div><div><span>Frame range</span><strong>{track.detections[0]?.frame ?? "—"}–{lastDetection.frame}</strong></div><div><span>Detection count</span><strong>{track.detections.length}</strong></div><div><span>Track ID</span><strong>{track.id}</strong></div></div></> : <div className="compact-empty"><Icon name="target" size={22}/><strong>{result?"No AI detections":"No detection result"}</strong><span>{result?"No detection reached the selected threshold. A drone may still be visible.":"Results appear only after Hawkeye processes a video."}</span></div>}</Card>
-        <Card><CardHeader title="Analysis configuration" eyebrow="PIPELINE"/><div className="data-list"><div><span>Detection model</span><strong>Custom YOLO11n</strong></div><div><span>Tracking method</span><strong>{analysisBackend.isConfigured ? "BoT-SORT" : "Overlap + Re-ID"}</strong></div><div><span>Confidence threshold</span><strong>{(result?.analysisOptions ?? settings).confidenceThreshold.toFixed(2)}</strong></div><div><span>Persistence threshold</span><strong>{(result?.analysisOptions ?? settings).persistenceFrames} frames</strong></div></div></Card>
+        <Card><CardHeader title="Detection result" eyebrow={track ? "FULL CLIP · "+trackLabel(track.id) : "NO CONFIRMED TRACK"}/>
+          {result && <div className="track-controls">
+            {!!result.tracks.length && <label>Summarize raw track
+              <select value={track?.id} onChange={e=>setChoice(e.target.value)}>
+                {result.tracks.map(t=><option key={t.id} value={t.id}>{trackLabel(t.id)} · {t.detections.length} frames</option>)}
+              </select>
+            </label>}
+            {(result.frameTimes||result.fps) && <span>Frame {frame} · {ids.length?ids.map(trackLabel).join(", "):"No confirmed boxes"}</span>}
+            {result.auditCsvUrl && <><a href={result.auditCsvUrl.startsWith("blob:")?result.auditCsvUrl:result.auditCsvUrl+"?download=true"} download="hawkeye-frame-audit.csv">Download frame audit CSV</a>
+              <small>Each row shows a detector candidate. A blank output ID means the box was withheld. “None” means no candidate passed the threshold.</small></>}
+          </div>}{track && lastDetection ? <><div className="detection-score"><div><span>MEAN CONFIDENCE</span><strong>{((meanConfidence ?? 0) * 100).toFixed(1)}%</strong></div></div><div className="data-list"><div><span>Last centre coordinate</span><strong>{lastDetection.x.toFixed(0)} × {lastDetection.y.toFixed(0)} px</strong></div><div><span>Frame range</span><strong>{track.detections[0]?.frame ?? "—"}–{lastDetection.frame}</strong></div><div><span>Detection count</span><strong>{track.detections.length}</strong></div><div><span>Track ID</span><strong>{track.id}</strong></div></div></> : <div className="compact-empty"><Icon name="target" size={22}/><strong>{result?"No AI detections":"No detection result"}</strong><span>{result?"No track passed the confidence and consistency checks. A drone may still be visible.":"Results appear only after Hawkeye processes a video."}</span></div>}</Card>
+        <Card><CardHeader title="Analysis configuration" eyebrow="PIPELINE"/><div className="data-list"><div><span>Detection model</span><strong>Custom YOLO11n</strong></div><div><span>Tracking method</span><strong>{analysisBackend.isConfigured ? "BoT-SORT" : "Motion + Re-ID"}</strong></div><div><span>Confidence threshold</span><strong>{(result?.analysisOptions ?? settings).confidenceThreshold.toFixed(2)}</strong></div><div><span>Persistence threshold</span><strong>{(result?.analysisOptions ?? settings).persistenceFrames} frames</strong></div></div></Card>
       </div>
     </div>
     {result?.reidLinks && <div className="notice">Automatic Re-ID · {Object.keys(result.reidLinks).length} estimated links. Review in Tracking &amp; Trajectory. Track statistics use raw IDs.</div>}
-    {result?.assessment ? <Card className="assessment"><CardHeader title={result.assessment.status} eyebrow="BASIC PERSISTENCE ASSESSMENT" action={<Badge tone="warn">Monitoring rule</Badge>}/><p className="muted">{result.assessment.explanation ?? `The track was detected in ${result.assessment.detectedFrames} frames against a threshold of ${result.assessment.thresholdFrames}.`}</p><div className="limitation"><Icon name="info" size={17}/><div><strong>Not a threat assessment</strong><span>Persistence does not establish payload presence, malicious intent, or danger.</span></div></div></Card> : <div className="empty-strip"><Icon name="info" size={17}/><span>No assessment is available until an analysis completes successfully.</span></div>}
+    {assessment ? <Card className="assessment"><CardHeader title={assessment.status} eyebrow={"PERSISTENCE · RAW TRACK "+track?.id} action={<Badge tone="warn">Monitoring rule</Badge>}/><p className="muted">{assessment.explanation ?? `The track was detected in ${assessment.detectedFrames} frames against a threshold of ${assessment.thresholdFrames}.`}</p><div className="limitation"><Icon name="info" size={17}/><div><strong>Not a threat assessment</strong><span>Persistence does not establish payload presence, malicious intent, or danger.</span></div></div></Card> : <div className="empty-strip"><Icon name="info" size={17}/><span>No assessment is available until an analysis completes successfully.</span></div>}
   </div>;
 }
 
@@ -477,12 +522,28 @@ function TrackSummary({ result }: { result: AnalysisResult | null }) {
   </div>;
 }
 
-function Playback({ marks, saveMarks, onDuration, ...props }: ReviewProps & React.VideoHTMLAttributes<HTMLVideoElement> & { onDuration?: (seconds: number) => void }) {
+function Playback({ marks, saveMarks, onDuration, onFrameTime, resumeAt, ...props }: ReviewProps & React.VideoHTMLAttributes<HTMLVideoElement> & { onDuration?: (seconds: number) => void; onFrameTime:(seconds:number)=>void; resumeAt:number }) {
   const ref = useRef<HTMLVideoElement>(null);
+  const update=useRef(onFrameTime);
+  update.current=onFrameTime;
+  useEffect(()=>{
+    const video=ref.current;
+    if(!video?.requestVideoFrameCallback)return;
+    let token:number;
+    const tick:VideoFrameRequestCallback=(_,meta)=>{
+      update.current(meta.mediaTime);
+      token=video.requestVideoFrameCallback(tick);
+    };
+    token=video.requestVideoFrameCallback(tick);
+    return ()=>video.cancelVideoFrameCallback(token);
+  },[]);
   const [rate, setRate] = useState(1);
   const [resolution, setResolution] = useState("");
   return <>
-    <video {...props} ref={ref} onLoadedMetadata={({ currentTarget: v }) => {
+    <video {...props} ref={ref} onSeeked={e=>onFrameTime(e.currentTarget.currentTime)}
+      onTimeUpdate={e=>{if(!("requestVideoFrameCallback" in HTMLVideoElement.prototype))onFrameTime(e.currentTarget.currentTime)}}
+      onLoadedMetadata={({ currentTarget: v }) => {
+      if(resumeAt>0)v.currentTime=resumeAt;
       if (v.videoWidth) setResolution(v.videoWidth + " × " + v.videoHeight);
       onDuration?.(v.duration);
     }} onRateChange={event => setRate(event.currentTarget.playbackRate)} />
@@ -531,7 +592,7 @@ function Logs({ records }: { records:AnalysisEvent[] }) {
 }
 
 function ModelInfo() {
-  const tech = [["Detection model","Custom-trained YOLO11n","Supported class: drone"],["Tracking method",analysisBackend.isConfigured ? "BoT-SORT" : "Overlap + Re-ID","Estimates track continuity within a clip"],["Video processing","OpenCV","Frame extraction and annotation"],["Analysis scripts","Python","Detection, tracking, and statistics"],["Movement export","CSV","drone_movement.csv"],["Visualization","Matplotlib","Offline trajectory plots"]];
+  const tech = [["Detection model","Custom-trained YOLO11n","Supported class: drone"],["Tracking method",analysisBackend.isConfigured ? "BoT-SORT" : "Motion + Re-ID","Estimates track continuity within a clip"],["Video processing","OpenCV","Frame extraction and annotation"],["Analysis scripts","Python","Detection, tracking, and statistics"],["Movement export","CSV","drone_movement.csv"],["Visualization","Matplotlib","Offline trajectory plots"]];
   return <div className="content">
     <div className="model-hero"><div><Badge tone="info">Prototype pipeline</Badge><div className="section-title">Detection pipeline</div><p>Technical configuration and transparent scope documentation for the academic prototype.</p></div><div className="model-mark">Y11<span>n</span></div></div>
     <div className="split-grid"><Card><CardHeader title="Technical stack" eyebrow="IMPLEMENTED"/><div className="tech-list">{tech.map(([a,b,c])=><div key={a}><div><span>{a}</span><strong>{b}</strong></div><p>{c}</p><Badge tone="good">Available</Badge></div>)}</div></Card><div className="right-stack"><Card><CardHeader title="Evaluation status" eyebrow="MODEL METRICS"/><div className="empty-metrics"><Icon name="database" size={24}/><strong>No aggregate evaluation metrics</strong><p>Precision, recall, and mAP should only be shown when validated evaluation results are available.</p></div></Card><Card><CardHeader title="Evaluation coverage"/><p>Use independent recordings to evaluate the model. Session statistics are available in History.</p></Card></div></div>
@@ -625,7 +686,7 @@ function Workspace({uid}:{uid:string}) {
 
   const [progress, setProgress] = useState(0);
   useEffect(() => () => {
-    for (const url of [analysisResult?.annotatedVideoUrl,analysisResult?.movementCsvUrl])
+    for (const url of [analysisResult?.annotatedVideoUrl,analysisResult?.movementCsvUrl,analysisResult?.auditCsvUrl])
       if (url?.startsWith("blob:")) URL.revokeObjectURL(url);
   }, [analysisResult]);
   const runAnalysis = async () => {
@@ -657,7 +718,7 @@ function Workspace({uid}:{uid:string}) {
         if (ids.has(raw) && ids.has(String(prior))) automatic.set(raw, String(prior));
       }
       const entry:Entry={id:crypto.randomUUID(),title:result.videoName,links:Array.from(automatic),
-        result:{...result,annotatedVideoUrl:undefined,movementCsvUrl:undefined,trajectoryImageUrl:undefined}};
+        result:{...result,annotatedVideoUrl:undefined,movementCsvUrl:undefined,auditCsvUrl:undefined,trajectoryImageUrl:undefined}};
       setRunId(entry.id);
       const media=keep && localOnly && result.annotatedVideoUrl?.startsWith("blob:") ? fetch(result.annotatedVideoUrl).then(r=>r.blob()) : undefined;
       if(keep && localOnly) {

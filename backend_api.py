@@ -165,7 +165,7 @@ def process_uploaded_video(filename: str, options: AnalysisOptions | None = None
     finally:
         processing_slot.release()
 
-    for field in ("annotated_video", "movement_csv", "trajectory_plot"):
+    for field in ("annotated_video", "movement_csv", "trajectory_plot", "audit_csv"):
         if result.get(field):
             result[field] = f"/outputs/{output_dir.name}/{Path(result[field]).name}"
     result["analysis_options"] = options.model_dump()

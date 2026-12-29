@@ -1,5 +1,7 @@
 
 import logging
+import csv
+from collections import defaultdict
 import shutil
 import subprocess
 from pathlib import Path
@@ -11,6 +13,9 @@ from matplotlib.figure import Figure
 import pandas as pd
 import numpy as np
 from ultralytics import YOLO
+from ultralytics.trackers.bot_sort import BOTSORT
+from ultralytics.utils import IterableSimpleNamespace, YAML
+from scaled_detection import ScaleDetector, TrackEvidence
 from reidentification import ReturnMatcher
 
 
@@ -89,69 +94,63 @@ def process_video(
     fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
     width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
     height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-    cap.release()
-
-    writer = cv2.VideoWriter(
-        str(annotated_path),
-        cv2.VideoWriter_fourcc(*"mp4v"),
-        fps,
-        (width, height),
-    )
-
-    if not writer.isOpened():
-        raise RuntimeError("Could not create the annotated video.")
-
     matcher = ReturnMatcher(fps)
-    rows = []
+    rows, audit = [], []
+    evidence = defaultdict(TrackEvidence)
     frame_number = 0
-
+    detector = ScaleDetector(model, confidence)
+    config = IterableSimpleNamespace(**YAML.load(str(TRACKER_PATH)))
+    tracker = BOTSORT(args=config, frame_rate=fps)
     try:
-        results = model.track(
-            source=str(video_path),
-            stream=True,
-            tracker=str(TRACKER_PATH),
-            iou=0.55,  # Suppress near-duplicate detections before assigning tracks.
-            conf=confidence,
-            persist=True,
-            verbose=False,
-        )
-
-        for result in results:
-            writer.write(result.plot())
-            boxes = result.boxes
-
-            if boxes is not None and boxes.id is not None:
-                coordinates = boxes.xyxy.cpu().tolist()
-                ids = boxes.id.int().cpu().tolist()
-                confidences = boxes.conf.cpu().tolist()
-
-                for box, track_id, confidence in zip(
-                    coordinates, ids, confidences
-                ):
-                    x1, y1, x2, y2 = box
-                    matcher.observe(track_id, frame_number, result.orig_img, box)
-                    rows.append({
-                        "frame": frame_number,
-                        "drone_id": track_id,
-                        "center_x": (x1 + x2) / 2,
-                        "center_y": (y1 + y2) / 2,
-                        "width": x2 - x1,
-                        "height": y2 - y1,
-                        "confidence": confidence,
-                    })
-
+        while True:
+            ok, image = cap.read()
+            if not ok:
+                break
+            seconds = frame_number / fps
+            boxes, info = detector.detect(image, seconds)
+            # BoT-SORT returns the original detection index in its last column.
+            # Advance it even on empty frames so its motion clock stays correct.
+            assigned = {}
+            gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+            for item in tracker.update(boxes, image):
+                x1, y1, x2, y2, raw, score, _, index = item.tolist()
+                raw, index = int(raw), int(index)
+                assigned[index] = raw
+                clean = evidence[raw].observe(gray, boxes.data[index])
+                info[index] = (info[index][0], clean)
+                matcher.observe(raw, frame_number, image, [x1, y1, x2, y2])
+                rows.append({"frame": frame_number, "drone_id": raw,
+                             "center_x": (x1+x2)/2, "center_y": (y1+y2)/2,
+                             "width": x2-x1, "height": y2-y1, "confidence": score})
+            if not info:
+                audit.append([frame_number, seconds, "none", "", "", "", "", "", "", ""])
+            for i, (scale, clean) in enumerate(info):
+                audit.append([frame_number, seconds, scale, int(clean), *boxes.xywh[i].tolist(),
+                              float(boxes.conf[i]), assigned.get(i, "")])
             frame_number += 1
     finally:
-        writer.release()
+        cap.release()
 
     if frame_number == 0:
         raise InvalidVideoError("The uploaded video contains no decodable frames.")
 
+    confirmed = {raw for raw, track in evidence.items() if track.confirmed(frame_number)}
+    matcher.segments = {k: v for k, v in matcher.segments.items() if k in confirmed}
     links = matcher.links()
+    rows = [row for row in rows if row["drone_id"] in confirmed]
     for row in rows:
         row["reid_id"] = links.get(row["drone_id"], row["drone_id"])
-    if links:
-        render_linked(video_path, annotated_path, rows, frame_number, fps, width, height)
+    audit_path = output_dir / f"{base_name}_frame_audit.csv"
+    with audit_path.open("w", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(["frame", "seconds", "scale", "isolated", "center_x", "center_y",
+                         "width", "height", "confidence", "raw_id", "output_id"])
+        for entry in audit:
+            raw = entry[-1]
+            writer.writerow([*entry, links.get(raw, raw) if raw in confirmed else ""])
+    # Always render from the same rows as the CSV. A detector observation
+    # without a confirmed ID must never leak into the annotated video.
+    render_linked(video_path, annotated_path, rows, frame_number, fps, width, height)
     encode_for_browser(annotated_path)
 
     columns = [
@@ -165,7 +164,7 @@ def process_video(
         return {
             "status": "completed",
             "message": "Processing finished, but no tracked detections were found.",
-            "frames_processed": frame_number,
+            "frames_processed": frame_number, "fps": fps, "audit_csv": str(audit_path),
             "detections": 0,
             "tracks": [],
             "annotated_video": str(annotated_path),
@@ -221,7 +220,7 @@ def process_video(
 
     return {
         "status": "completed",
-        "frames_processed": frame_number,
+        "frames_processed": frame_number, "fps": fps, "audit_csv": str(audit_path),
         "detections": len(data),
         "tracks": tracks,
         "reid_links": links,

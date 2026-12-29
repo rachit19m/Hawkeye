@@ -444,3 +444,8 @@ th {font:500 11px var(--mono);color:var(--muted);background:var(--surface-2);pos
 .manual-review canvas {margin-block:12px;border-radius:8px;display:block}
 .manual-pin {position:absolute;pointer-events:none;transform:translate(-50%,-50%);width:20px;height:20px;border:2px solid #ffbd45;border-radius:50%;box-shadow:0 0 0 1px #152033,inset 0 0 0 1px #152033}
 .manual-review [role=status] {margin-top:8px;color:var(--muted)}
+
+.track-controls,.track-controls label {display:grid;gap:9px;min-width:0}
+.track-controls {font-size:13px;line-height:1.5;color:var(--muted);overflow-wrap:anywhere}
+.track-controls select {width:100%;min-width:0}
+.track-controls a {color:var(--accent,#4be6c1)}
