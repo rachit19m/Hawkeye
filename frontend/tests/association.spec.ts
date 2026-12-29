@@ -86,3 +86,30 @@ test("turn recovery declines ambiguous, stale and distant candidates", () => {
   expect(associate([a], [{ ...profile, x: 75 }], 0.04)).toEqual([undefined])
   expect(associate([a], [profile, box(50)], 0.04)).toEqual([undefined, a])
 })
+
+test("a brief landing-gear detection cannot take the body ID at a turn", () => {
+  const body = (frame: number) => ({
+    ...box(225, frame), y: 78, width: 146, height: 88,
+  })
+  const drone = { ...established(225), last: body(163), time: 163/24,
+    detections: [body(161), body(162), body(163)] }
+  const gear = { ...box(227, 164), y: 112, width: 91, height: 47 }
+  const first = associate([drone], [gear], 164/24)
+  expect(first[0]).toBeUndefined()
+  const transient = { ...track(227), last: gear, time: 164/24 }
+  for (const boxes of [[gear, body(165)], [body(165), gear]]) {
+    const result = associate([drone, transient], boxes, 165/24)
+    expect(result[boxes.indexOf(gear)]).toBe(transient)
+    expect(result.find((_, i) => boxes[i] !== gear)).toBe(drone)
+  }
+  expect(associate([drone], [body(166)], 166/24)[0]).toBe(drone)
+})
+
+test("a centered scale change keeps its ID and a smaller neighbor remains independent", () => {
+  const drone = established(50)
+  const smaller = { ...box(50), width: 15, height: 14 }
+  expect(associate([drone], [smaller], 0.04)[0]).toBe(drone)
+  const neighbor = { ...established(60), last: { ...smaller, x: 60 } }
+  const found = associate([drone, neighbor], [neighbor.last, box(50)], 0.04)
+  expect(found).toEqual([neighbor, drone])
+})
