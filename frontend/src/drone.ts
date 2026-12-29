@@ -177,9 +177,10 @@ export function mountScene(canvas: HTMLCanvasElement, ready: () => void, lost: (
   let visible = false, paused = false, dragging = false, previousX = 0, last = 0;
   const pose = {yaw: -.40, pitch: .195, roll: -.17, altitude:0};
   const hover = gsap.to(pose,{altitude:.128,roll:-.12, duration:2.45, ease:"sine.inOut",yoyo:true,repeat:-1,paused:true});
+  let planView=false;
   function render() {
     body.rotation.set(pose.pitch,pose.yaw,pose.roll,"ZXY");
-    body.position.y=.295+pose.altitude;
+    body.position.y=.05+pose.altitude;
     renderer.render(scene,camera);
   }
   function frame(time: number) {
@@ -201,7 +202,7 @@ export function mountScene(canvas: HTMLCanvasElement, ready: () => void, lost: (
     renderer.setPixelRatio(Math.min(devicePixelRatio,1.75));
     renderer.setSize(w,h,false);
     camera.aspect=w/h;
-    camera.position.z = Math.max(9.35, 20.15/camera.aspect);
+    camera.position.z = Math.max(planView?16.5:10.9, 20.15/camera.aspect);
     camera.updateProjectionMatrix();
     render();
   }
@@ -223,20 +224,22 @@ export function mountScene(canvas: HTMLCanvasElement, ready: () => void, lost: (
     if (dragging) {
       rotate((e.clientX-previousX)*.012);
       previousX=e.clientX;
-    } else if (!paused && e.pointerType==="mouse") {
+    } else if (!paused && !planView && e.pointerType==="mouse") {
       const box=canvas.getBoundingClientRect();
       gsap.to(pose,{pitch:.195+((e.clientY-box.top)/box.height-.5)*.23,duration:.48,overwrite:"auto"});
     }
   }
   function up(){ dragging=false }
   function leave() {
-    if (!paused) gsap.to(pose,{pitch:.195,duration:.6,overwrite:"auto"});
+    if (!paused && !planView) gsap.to(pose,{pitch:.195,duration:.6,overwrite:"auto"});
   }
-  function reset(){
-    pose.pitch=.195;
-    pose.yaw=-.40;
-    rotate(0);
+  function view(top:boolean){
+    planView=top;
+    gsap.killTweensOf(pose,"yaw,pitch");
+    resize();
+    gsap.to(pose,{pitch:top?Math.PI/2:.195,yaw:top?0:-.40,duration:paused?0:.65,ease:"power3.inOut",onUpdate:render});
   }
+  function reset(){ view(false) }
   function restore(){ resize(); ready(); sync() }
   function onLost(e: Event){ e.preventDefault(); gsap.ticker.remove(frame); hover.pause(); lost() }
   resize();
@@ -251,7 +254,7 @@ export function mountScene(canvas: HTMLCanvasElement, ready: () => void, lost: (
   document.addEventListener("visibilitychange",sync);
   ready();
   return {
-    rotate, reset,
+    rotate, reset, top:()=>view(true),
     pause(value: boolean) {
       paused=value;
       if (paused) gsap.killTweensOf(pose,"pitch");

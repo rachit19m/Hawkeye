@@ -5,7 +5,7 @@ test("history stays empty until success, survives reload and supports review and
   await page.route("**/outputs/run/test.csv",r=>r.fulfill({contentType:"text/csv",body:"frame,drone_id,center_x,center_y,width,height,confidence\n0,1,22,43,6,7,0.83\n"}));
   await page.goto("/");
   const button=(name:string)=>page.getByRole("button",{name,exact:true});
-  await expect(page.locator(".metric strong")).toHaveText(["0","0","0","—"]);
+  await expect(page.locator(".metric")).toHaveCount(0);
   await expect(page.locator(".chart-line")).toHaveCount(0);
   await button("Analyze video").click();
   await page.locator('input[type=file]').setInputFiles({name:"clip.mp4",mimeType:"video/mp4",buffer:Buffer.from("fixture")});
@@ -29,7 +29,7 @@ test("history stays empty until success, survives reload and supports review and
   await button("Delete").click();
   await expect(page.getByText("No saved analyses yet")).toBeVisible();
   await page.reload();
-  await expect(page.locator(".metric strong")).toHaveText(["0","0","0","—"]);
+  await expect(page.locator(".metric")).toHaveCount(0);
 });
 
 test("zero tracks persist without sample data and video storage requires opt-in",async({page})=>{

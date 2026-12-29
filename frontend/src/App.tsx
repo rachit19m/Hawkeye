@@ -1,3 +1,6 @@
+import { report } from "./report";
+import PathReview, { frameAt, Timeline } from "./Review";
+import Blueprint from "./Blueprint";
 import ManualReview, {type ReviewProps} from "./ManualReview";
 import { Account, History, useHistory, localOnly, type Entry } from "./history";
 import { gsap } from "gsap";
@@ -119,7 +122,7 @@ function Badge({ children, tone = "neutral" }: { children: React.ReactNode; tone
 }
 
 const shortLabels: Partial<Record<Page, string>> = {
-  "Event Logs":"History",
+  "Event Logs":"History", "Dataset & Model":"Model",
   "Tracking & Trajectory": "Tracking",
   "Payload Assessment": "Payload",
 };
@@ -183,11 +186,11 @@ function usePageMotion(page: Page) {
     const element = ref.current!;
     const motion = gsap.matchMedia();
     motion.add("(prefers-reduced-motion: no-preference)",()=>{
-      if (page === "Overview") {
+      if (page === "Overview" && element.querySelector(".hero")) {
         gsap.timeline({defaults:{ease:"power3.out",clearProps:"transform,opacity"}})
           .from(".hero-copy > *", { y:18, opacity:0, stagger:.07, duration:.62 })
           .from(".flight-scene", { y:-20, opacity:0, duration:.85 },.04)
-          .from(".metric", {y:12, opacity:0, duration:.45, stagger:.05},.22);
+          .from(element.querySelectorAll(".tool, .metric"), {y:12, opacity:0, duration:.45, stagger:.05},.22);
       } else {
         gsap.from(element,{y:10,opacity:.25,duration:.34,ease:"power2.out",clearProps:"opacity,transform"});
       }
@@ -251,23 +254,39 @@ function Overview({ openPage, video, status, result, runs }: { runs:Entry[];
   const events=items.flatMap(r=>r.events.map(e=>({...e,id:r.processedAt+e.id})));
   const state=idle ? runs.length?"Saved analyses":"Awaiting analysis" : result?"Completed":status==="processing"?"Processing":status==="error"?"Analysis failed":"Ready to analyze";
   const title=result?.annotatedVideoUrl?"Annotated result":video?"Source video":"Flight trajectory";
+  const tools = [
+    ["detect","Video analysis","Detect drones in a recording.","Video Analysis"],
+    ["route","Flight paths","Explore movement frame by frame.","Tracking & Trajectory"],
+    ["box","Payload review","Compare objects across clips.","Payload Assessment"]
+  ] as const;
   return <>
-    <section className="hero">
+    {idle && <section className="hero">
       <div className="wrap stage">
         <div className="hero-copy">
-          <div className="kicker">Drone video analysis</div>
-          <h1>Hawkeye<span>.</span></h1>
-          <p>Detect drones, trace flight paths, and review events in recorded footage.</p>
+          <div className="kicker"><i/>Computer vision</div>
+          <h1>Drone video<br/>analysis<span>.</span></h1>
+          <p>Detect drones, map flight paths and review every frame of your footage.</p>
           <div className="hero-actions">
             <Button icon="upload" onClick={openVideo}>{video ? "Open video analysis" : "Analyze video"}</Button>
-            <Button variant="secondary" onClick={()=>openPage("Event Logs")}>View history <Icon name="arrow" size={17}/>
+            <Button variant="secondary" onClick={()=>openPage("Event Logs")}><Icon name="clock" size={17}/> View history
             </Button>
           </div>
         </div>
         <FlightScene/>
       </div>
-    </section>
+    </section>}
     <div className="wrap content overview">
+      {idle && <section className="tools">
+        <div className="toolhead"><h2>Workspace</h2><span><Icon name="shield" size={15}/>{analysisBackend.isConfigured?"API processing":"On-device processing"}</span></div>
+        <div className="toolgrid">
+          {tools.map(([kind,label,detail,to])=><button className="tool" key={kind} onClick={()=>openPage(to)}>
+            <span><b>{label}<Icon name="arrow" size={17}/></b><small>{detail}</small></span>
+            <Blueprint kind={kind}/>
+          </button>)}
+        </div>
+      </section>}
+      {(!idle||runs.length>0) && <>
+      {!idle && <div className="hero-actions"><Button icon="video" onClick={openVideo}>Open video analysis</Button><Button variant="secondary" onClick={()=>openPage("Event Logs")}>View history</Button></div>}
       <div className="overview-heading">
         <div><h2>Analysis overview</h2>
           <Badge tone={result ? "good" : status === "error" ? "danger" : "neutral"}>{state}</Badge>
@@ -280,7 +299,7 @@ function Overview({ openPage, video, status, result, runs }: { runs:Entry[];
         <Metric label="Frames processed" icon="frames" value={String(items.reduce((n,r)=>n+r.frameCount,0))}/>
         <Metric label="Mean confidence" icon="pulse" value={confidence===null ? "—" : (confidence*100).toFixed(1)+"%"}/>
       </div>
-      <div className="overview-grid">
+      {!idle && <div className="overview-grid">
         <Card className="overview-track">
           <CardHeader title={title} action={track
             ? <Button variant="ghost" onClick={openTracking}>View tracking data <Icon name="arrow"/></Button>
@@ -323,7 +342,8 @@ function Overview({ openPage, video, status, result, runs }: { runs:Entry[];
             <div><span>Payload analysis</span><strong>Controlled comparison</strong></div>
           </div>
         </Card>
-      </div>
+      </div>}
+      </>}
     </div>
   </>;
 }
@@ -343,6 +363,8 @@ function VideoAnalysis({ marks, saveMarks, progress, video, status, result, sett
   const showingAnnotated = Boolean(annotatedUrl && sourceForResult !== annotatedUrl);
   const previewSource = showingAnnotated ? annotatedUrl : video?.previewUrl;
   const stageLabel = !analysisBackend.isConfigured ? { uploading: "Loading drone model", processing: "Analyzing on device · "+progress+"%", loading: "Preparing results" }[stage] : { uploading: "Uploading video", processing: "Analyzing video", loading: "Loading results" }[stage];
+  const [folded,fold]=useState(false);
+  const [dragging,setDragging]=useState(false);
   const [choice,setChoice]=useState("");
   const [frame,setFrame]=useState(0);
   const resume=useRef(0);
@@ -369,16 +391,7 @@ function VideoAnalysis({ marks, saveMarks, progress, video, status, result, sett
   }:undefined;
   function playbackTime(seconds:number){
     resume.current=seconds;
-    const times=result?.frameTimes;
-    if(times?.length){
-      let lo=0,hi=times.length;
-      while(lo+1<hi){
-        const mid=(lo+hi)>>1;
-        if(times[mid]<=seconds+.0005)lo=mid;
-        else hi=mid;
-      }
-      setFrame(lo);
-    }else if(result?.fps)setFrame(Math.min(result.frameCount-1,Math.floor(seconds*result.fps+.001)));
+    if(result)setFrame(frameAt(result,seconds));
   }
   const lastDetection = track?.detections.at(-1);
   const meanConfidence = track?.detections.length ? track.detections.reduce((sum, item) => sum + item.confidence, 0) / track.detections.length : null;
@@ -405,31 +418,59 @@ function VideoAnalysis({ marks, saveMarks, progress, video, status, result, sett
 
   return <div className="content">
     <input ref={inputRef} className="visually-hidden" type="file" accept=".mp4,.mov,.avi,.mkv,.webm" onChange={(event) => { handleFile(event.target.files?.[0]); event.target.value = ""; }}/>
-    <div className="workflow">
-      <Card className="file-picker"><div className="file-icon"><Icon name="video" size={22}/></div><div><span>{video ? "SELECTED INPUT" : "NO VIDEO SELECTED"}</span><strong>{video?.file.name ?? "Choose a prerecorded video"}</strong><small>{video ? `${formatFileSize(video.file.size)} · ${video.file.type || "Video file"}${video.duration ? ` · ${video.duration.toFixed(1)} sec` : ""}` : "MP4, MOV, AVI, MKV, or WebM · Up to 500 MB"}</small></div><Button variant="secondary" icon="upload" onClick={() => inputRef.current?.click()}>{video ? "Select another" : "Select video"}</Button>{video && <Button variant="ghost" onClick={reset}>Reset</Button>}</Card>
-      <Button icon="play" onClick={() => { setMessage(null); onRun(); }} disabled={!video || processing}>{processing ? "Processing…" : "Start analysis"}</Button>
-    </div>
-    {!analysisBackend.isConfigured && <div className="notice"><Icon name="info" size={16}/><span><strong>On-device analysis · Experimental Re-ID.</strong> Video stays in this browser. Use a short H.264 MP4 in desktop Chrome or Edge. Keep this tab open while processing.</span></div>}
+    {!video && !result ? <div className="import-grid">
+      <div className={"dropzone"+(dragging?" dragging":"")}
+        onDragOver={event=>{event.preventDefault();setDragging(true)}}
+        onDragLeave={event=>{if(!event.currentTarget.contains(event.relatedTarget as Node|null))setDragging(false)}}
+        onDrop={event=>{event.preventDefault();setDragging(false);handleFile(event.dataTransfer.files[0])}}>
+        <div className="viewfinder" aria-hidden="true"><i/><i/><i/><i/></div>
+        <Blueprint kind="detect"/>
+        <h2>Choose a prerecorded video</h2>
+        <p>Drag and drop a clip here or browse your files.</p>
+        <Button icon="upload" onClick={()=>inputRef.current?.click()}>Select video</Button>
+        <small>MP4, MOV, AVI, MKV or WebM · Up to 500 MB</small>
+      </div>
+      <section className="card setup">
+        <div className="eyebrow"><Icon name="settings" size={14}/> Analysis settings</div>
+        <h2>Ready to analyze</h2>
+        <p>{analysisBackend.isConfigured?"Your recording will be sent to the configured analysis server.":"Your video stays in this browser. Keep this tab open during analysis."}</p>
+        <div className="data-list">
+          <div><span>Processing</span><strong>{analysisBackend.isConfigured?"Server":"On device"}</strong></div>
+          <div><span>Model</span><strong>YOLO11n</strong></div>
+          <div><span>Min. confidence</span><strong>{Math.round(settings.confidenceThreshold*100)}%</strong></div>
+          <div><span>Persistence</span><strong>{settings.persistenceFrames} frames</strong></div>
+        </div>
+        <Button icon="play" disabled>Start analysis</Button>
+      </section>
+    </div> : <div className="workflow">
+      <div className="clip-name"><Icon name="file"/><strong>{video?.file.name??result?.videoName}</strong>
+        {video&&<small>{formatFileSize(video.file.size)}{video.duration ? ` · ${video.duration.toFixed(1)} s` : ""}</small>}</div>
+      <Button variant="secondary" icon="upload" disabled={processing} onClick={()=>inputRef.current?.click()}>Select another</Button>
+      <Button variant="ghost" onClick={reset}>Reset</Button>
+      {video&&<Button icon="play" onClick={()=>{setMessage(null);onRun()}} disabled={processing}>{processing?"Processing…":"Start analysis"}</Button>}
+    </div>}
     {(message || requestError) && <div className="notice error-notice" role="alert"><Icon name="alert" size={16}/><span>{message || requestError}</span></div>}
-    {processing && <div className="progress indeterminate" role="status" aria-live="polite"><div><span className="processing-label"><i className="processing-dot"/>{stageLabel}</span></div><i><span/></i></div>}
-    <div className="analysis-layout">
+    {processing && <div className="progress indeterminate" role="status" aria-live="polite"><div><span className="processing-label"><i className="processing-dot"/>{stageLabel}</span></div><i><span style={progress>0?{width:progress+"%",animation:"none"}:undefined}/></i></div>}
+    {(result||video)&&<>
+    <div className={"analysis-layout"+(folded?" folded":"")}>
       <Card className="analysis-video">
-        <CardHeader title={showingAnnotated ? "Annotated result" : "Source video"} eyebrow="PRERECORDED VIDEO" action={<Badge tone={result ? "good" : video ? "warn" : "neutral"}>{result ? "Processed" : video ? "Not analyzed" : "Empty"}</Badge>}/>
+        <CardHeader title={showingAnnotated ? "Annotated result" : "Source video"} action={<div className="trajectory-actions"><button className="button ghost" aria-expanded={!folded} onClick={()=>fold(!folded)}>{folded?"Show details":"Hide details"}</button><Badge tone={result ? "good" : video ? "warn" : "neutral"}>{result ? "Processed" : video ? "Not analyzed" : "Empty"}</Badge></div>}/>
         {previewSource ? <div className="source-video-wrap">
             {failedPreview === previewSource
               ? <div><p role="status">This browser could not play the video. {showingAnnotated ? "Download it to open in a media player." : result ? "Try the annotated result to view the processed clip." : "You can still submit it for analysis."}</p><Button variant="secondary" onClick={() => setFailedPreview(null)}>Retry playback</Button></div>
               : <Playback marks={marks} saveMarks={showingAnnotated?undefined:saveMarks} key={previewSource} className="source-video"
-                  onFrameTime={playbackTime} resumeAt={resume.current} src={previewSource} controls playsInline preload="metadata"
+                  frame={frame} result={result} onFrameTime={playbackTime} resumeAt={resume.current} src={previewSource} controls playsInline preload="metadata"
                   aria-label={showingAnnotated ? "Annotated analysis video" : "Selected source video"}
                   onError={() => setFailedPreview(previewSource)}
                   onDuration={showingAnnotated ? undefined : onDuration}/>}
             {annotatedUrl && video && <Button variant="secondary" onClick={() => setSourceForResult(showingAnnotated ? annotatedUrl : null)}>
               {showingAnnotated ? "Show source video" : "Show annotated result"}
             </Button>}
+            {result && <Button variant="secondary" onClick={()=>report(result)}>Download PDF</Button>}
             {annotatedUrl && <a href={annotatedUrl.startsWith("blob:") ? annotatedUrl : `${annotatedUrl}?download=true`} download={annotatedUrl.startsWith("blob:") ? "hawkeye.webm" : true}>Download annotated video</a>}
-          </div> : <div className="analysis-empty"><Icon name="video" size={28}/><strong>No video selected</strong><span>Select a prerecorded video to preview it here.</span></div>}
+          </div> : <div className="analysis-empty"><Icon name="video" size={28}/><strong>Results only</strong><span>The video was not saved with this analysis.</span></div>}
       </Card>
-      <div className="right-stack">
+      <div className="right-stack" hidden={folded}>
         <Card><CardHeader title="Detection result" eyebrow={track ? "FULL CLIP · "+trackLabel(track.id) : "NO CONFIRMED TRACK"}/>
           {result && <div className="track-controls">
             {!!result.tracks.length && <label>Summarize raw track
@@ -438,19 +479,21 @@ function VideoAnalysis({ marks, saveMarks, progress, video, status, result, sett
               </select>
             </label>}
             {(result.frameTimes||result.fps) && <span>Frame {frame} · {motionId?"ID "+motionId+" · motion estimate":ids.length?ids.map(trackLabel).join(", "):"No confirmed boxes"}</span>}
-            {!!result.motionEstimates?.length && <small>Amber boxes mark {result.motionEstimates.length} motion estimates between detections. Estimates appear in the frame audit with no confidence score and are excluded from detection statistics and trajectory data.</small>}
+            {!!result.motionEstimates?.length && <small>Amber boxes mark {result.motionEstimates.length} motion estimates between detections. Estimates have no confidence score and are excluded from detection statistics.</small>}
             {result.auditCsvUrl && <><a href={result.auditCsvUrl.startsWith("blob:")?result.auditCsvUrl:result.auditCsvUrl+"?download=true"} download="hawkeye-frame-audit.csv">Download frame audit CSV</a>
-              <small>Detector rows show model candidates. A blank output ID means the box was withheld. “None” means no candidate passed the threshold.</small></>}
-          </div>}{track && lastDetection ? <><div className="detection-score"><div><span>MEAN CONFIDENCE</span><strong>{((meanConfidence ?? 0) * 100).toFixed(1)}%</strong></div></div><div className="data-list"><div><span>Last centre coordinate</span><strong>{lastDetection.x.toFixed(0)} × {lastDetection.y.toFixed(0)} px</strong></div><div><span>Frame range</span><strong>{track.detections[0]?.frame ?? "—"}–{lastDetection.frame}</strong></div><div><span>Detection count</span><strong>{track.detections.length}</strong></div><div><span>Track ID</span><strong>{track.id}</strong></div></div></> : <div className="compact-empty"><Icon name="target" size={22}/><strong>{result?"No AI detections":"No detection result"}</strong><span>{result?"No track passed the confidence and consistency checks. A drone may still be visible.":"Results appear only after Hawkeye processes a video."}</span></div>}</Card>
+</>}
+          </div>}{track && lastDetection ? <><div className="detection-score"><meter max={1} value={meanConfidence??0} aria-label="Mean detection confidence"/><div><span>MEAN CONFIDENCE</span><strong>{((meanConfidence ?? 0) * 100).toFixed(1)}%</strong></div></div><div className="data-list"><div><span>Last centre coordinate</span><strong>{lastDetection.x.toFixed(0)} × {lastDetection.y.toFixed(0)} px</strong></div><div><span>Frame range</span><strong>{track.detections[0]?.frame ?? "—"}–{lastDetection.frame}</strong></div><div><span>Detection count</span><strong>{track.detections.length}</strong></div><div><span>Track ID</span><strong>{track.id}</strong></div></div></> : <div className="compact-empty"><Icon name="target" size={22}/><strong>{result?"No AI detections":"No detection result"}</strong><span>{result?"No track passed the confidence and consistency checks. A drone may still be visible.":"Results appear only after Hawkeye processes a video."}</span></div>}</Card>
         <Card><CardHeader title="Analysis configuration" eyebrow="PIPELINE"/><div className="data-list"><div><span>Detection model</span><strong>Custom YOLO11n</strong></div><div><span>Tracking method</span><strong>{analysisBackend.isConfigured ? "BoT-SORT" : "Motion + Re-ID"}</strong></div><div><span>Confidence threshold</span><strong>{(result?.analysisOptions ?? settings).confidenceThreshold.toFixed(2)}</strong></div><div><span>Persistence threshold</span><strong>{(result?.analysisOptions ?? settings).persistenceFrames} frames</strong></div></div></Card>
       </div>
     </div>
-    {result?.reidLinks && <div className="notice">Automatic Re-ID · {Object.keys(result.reidLinks).length} estimated links. Review in Tracking &amp; Trajectory. Track statistics use raw IDs.</div>}
+    {!!Object.keys(result?.reidLinks??{}).length && result?.reidLinks && <div className="notice">Automatic Re-ID · {Object.keys(result.reidLinks).length} estimated links. Review in Tracking &amp; Trajectory. Track statistics use raw IDs.</div>}
     {assessment ? <Card className="assessment"><CardHeader title={assessment.status} eyebrow={"PERSISTENCE · RAW TRACK "+track?.id} action={<Badge tone="warn">Monitoring rule</Badge>}/><p className="muted">{assessment.explanation ?? `The track was detected in ${assessment.detectedFrames} frames against a threshold of ${assessment.thresholdFrames}.`}</p><div className="limitation"><Icon name="info" size={17}/><div><strong>Not a threat assessment</strong><span>Persistence does not establish payload presence, malicious intent, or danger.</span></div></div></Card> : <div className="empty-strip"><Icon name="info" size={17}/><span>No assessment is available until an analysis completes successfully.</span></div>}
+    </>}
   </div>;
 }
 
-function Trajectory({ result, links, setLinks }: {
+function Trajectory({ result, links, setLinks, src, openVideo }: {
+  src?:string;openVideo:()=>void;
   result: AnalysisResult | null; links: Links; setLinks: (value: Links) => void;
 }) {
   const [view, setView] = useState<"trajectory" | "detections">("trajectory");
@@ -483,13 +526,14 @@ function Trajectory({ result, links, setLinks }: {
     link.click();
     URL.revokeObjectURL(url);
   };
-  if(!track) return <section className="card compact-empty"><strong>{result?"No tracks detected":"No analysis selected"}</strong>Analyze a video or open a saved run from History.</section>;
+  if(!track) return <section className="card compact-empty"><strong>{result?"No tracks detected":"No analysis selected"}</strong>Analyze a video or open a saved run from History.<Button onClick={openVideo} icon="upload">Analyze video</Button></section>;
   return <div className="content">
     <div className="section-lead"><div><Badge tone="good">Analysis result</Badge><div className="section-title">Track {track.id}</div><p>Coordinate data from {result?.videoName}.</p></div><div className="trajectory-actions">{groups.length > 1 && <select value={track?.id} onChange={event => {setSelectedTrackId(event.target.value); setCandidate(""); setHighlightFrame(null)}} aria-label="Select track">{groups.map(item => <option key={item.id} value={item.id}>Track {item.id}</option>)}</select>}<div className="view-switch"><button className={view === "trajectory" ? "active" : ""} onClick={() => setView("trajectory")}>Trajectory</button><button className={view === "detections" ? "active" : ""} onClick={() => setView("detections")}>Frame detections</button></div></div></div>
+    {result && view==="trajectory" && <PathReview src={src} result={result} selected={track.id} groups={groups} onSelect={id=>{setSelectedTrackId(id);setCandidate("");setHighlightFrame(null)}}/>}
     {track && points.length > 0 && <Card>
       <CardHeader title="Return review" eyebrow={`REVIEW ID ${track.id} · RAW TRACKS ${track.parts.map(p => p.id).join(", ")}`}/>
       {track.parts.some(part => String(result?.reidLinks?.[part.id]) === track.id) &&
-        <p role="status">Automatic Re-ID · Estimated from appearance. Separate linked tracks to undo in this view. The annotated video retains the original estimate.</p>}
+        <p role="status">Automatic Re-ID · Estimated from appearance or motion. Separate linked tracks to undo in this view. The annotated video retains the original estimate.</p>}
       <p>Last seen at frame {points.at(-1)?.frame}. Compare the video before linking a later track. Similar size and position cannot prove identity. Review links belong to this analysis.</p>
       {returns.length ? <div className="trajectory-actions" style={{flexWrap:"wrap",marginTop:12}}>
         <select aria-label="Possible return" style={{maxWidth:"100%"}} value={candidate} onChange={e => setCandidate(e.target.value)}>
@@ -513,7 +557,6 @@ function Trajectory({ result, links, setLinks }: {
     <div className="notice"><Icon name="info" size={16}/><span>All movement values are measured in <strong>image-space pixels</strong>. They do not represent real-world speed, altitude, GPS position, or physical distance.</span></div>
     <div className="data-summary"><div><span>Detected frames</span><strong>{track ? points.length : "—"}</strong><small>{track ? `${points[0]?.frame ?? "—"}–${points.at(-1)?.frame ?? "—"}` : "—"}</small></div><div><span>Mean confidence</span><strong>{meanConfidence !== null ? `${(meanConfidence * 100).toFixed(1)}%` : "—"}</strong><small>{track ? "Calculated from detections" : "—"}</small></div><div><span>Average movement</span><strong>{averageMovement !== null ? `${averageMovement.toFixed(2)} px` : "—"}</strong><small>{track ? "Calculated per frame" : "—"}</small></div><div><span>Median movement</span><strong>{medianMovement !== null ? `${medianMovement.toFixed(2)} px` : "—"}</strong><small>{track ? "Calculated per frame" : "—"}</small></div><div><span>Maximum displacement</span><strong>{maximumMovement !== null ? `${maximumMovement.toFixed(2)} px` : "—"}</strong><small>{track ? "Calculated frame-to-frame" : "—"}</small></div></div>
     {view === "trajectory" ? <>
-      <div className="split-grid wide-left"><Card><CardHeader title="Horizontal vs. vertical position" eyebrow={track ? `TRACK ${track.id} · ${points.length} POINTS` : "—"}/><TrajectoryChart points={track ? points : undefined}/></Card><Card><CardHeader title="Track information" eyebrow="RECORDED COORDINATES"/>{track ? <div className="data-list"><div><span>First detected frame</span><strong>{points[0]?.frame ?? "—"}</strong></div><div><span>Last detected frame</span><strong>{points.at(-1)?.frame ?? "—"}</strong></div><div><span>Coordinate rows</span><strong>{points.length}</strong></div><div><span>CSV output</span><strong>{result?.movementCsvUrl && analysisBackend.isConfigured ? "Backend file available" : "Generated in browser"}</strong></div></div> : <div className="compact-empty"><Icon name="route" size={22}/><strong>No coordinate file loaded</strong><span>Direction percentages and continuity metrics are not shown without actual movement rows.</span></div>}</Card></div>
       <Card><CardHeader title="Large movement review" eyebrow="CALCULATED DISPLACEMENTS" action={track ? <Badge tone="warn">{largeMovements.length} observations</Badge> : <Badge>Unavailable</Badge>}/>{track && largeMovements.length ? <div className="review-list">{largeMovements.map((movement,i)=><div key={`${movement.from}-${movement.to}`}><div className="event-index">{String(i+1).padStart(2,"0")}</div><div><strong>Frame {movement.from} → {movement.to}</strong><span>Calculated from centre coordinates</span></div><b>{movement.distance.toFixed(2)} px</b><Button variant="ghost" onClick={() => { setHighlightFrame(movement.to); setView("detections"); }}>Review frame <Icon name="chevron" size={14}/></Button></div>)}</div> : <div className="compact-empty"><Icon name="info" size={22}/><strong>No frame-level movement observations</strong><span>Connect a valid movement result to calculate and review displacement rows.</span></div>}</Card>
     </> : <Card><CardHeader title="Frame-by-frame detections" eyebrow={track ? `TRACK ${track.id}` : "NO RESULT LOADED"} action={<div className="table-actions"><Button variant="secondary" onClick={exportCsv} disabled={!points.length}>Download CSV</Button></div>}/>{track && points.length ? <div className="table-wrap"><table><thead><tr><th>FRAME</th><th>RAW ID</th><th>CENTRE X</th><th>CENTRE Y</th><th>BOX WIDTH</th><th>BOX HEIGHT</th><th>CONFIDENCE</th></tr></thead><tbody>{points.map(point => <tr key={point.frame} className={highlightFrame === point.frame ? "highlight-row" : ""}><td>{point.frame}</td><td>{point.rawId}</td><td>{point.x.toFixed(1)} px</td><td>{point.y.toFixed(1)} px</td><td>{point.width?.toFixed(1) ?? "—"}</td><td>{point.height?.toFixed(1) ?? "—"}</td><td><span className="confidence">{(point.confidence * 100).toFixed(1)}%</span></td></tr>)}</tbody></table></div> : <div className="analysis-empty"><Icon name="list" size={25}/><strong>No frame detections available</strong><span>Run an analysis that returns movement coordinates to populate this table.</span></div>}</Card>}
   </div>;
@@ -525,7 +568,7 @@ function TrackSummary({ result }: { result: AnalysisResult | null }) {
   </div>;
 }
 
-function Playback({ marks, saveMarks, onDuration, onFrameTime, resumeAt, ...props }: ReviewProps & React.VideoHTMLAttributes<HTMLVideoElement> & { onDuration?: (seconds: number) => void; onFrameTime:(seconds:number)=>void; resumeAt:number }) {
+function Playback({ frame, result, marks, saveMarks, onDuration, onFrameTime, resumeAt, ...props }: ReviewProps & React.VideoHTMLAttributes<HTMLVideoElement> & { frame:number; result:AnalysisResult|null; onDuration?: (seconds: number) => void; onFrameTime:(seconds:number)=>void; resumeAt:number }) {
   const ref = useRef<HTMLVideoElement>(null);
   const update=useRef(onFrameTime);
   update.current=onFrameTime;
@@ -550,6 +593,7 @@ function Playback({ marks, saveMarks, onDuration, onFrameTime, resumeAt, ...prop
       if (v.videoWidth) setResolution(v.videoWidth + " × " + v.videoHeight);
       onDuration?.(v.duration);
     }} onRateChange={event => setRate(event.currentTarget.playbackRate)} />
+    {result && <Timeline result={result} video={ref} frame={frame}/>}
     <label>Playback speed <select value={rate} onChange={event => {
       if (ref.current) ref.current.playbackRate = Number(event.target.value);
     }}>
@@ -650,14 +694,19 @@ function Workspace({uid}:{uid:string}) {
       return "light";
     }
   });
+  const studio=["Video Analysis","Tracking & Trajectory","Payload Assessment"].includes(page);
+  const [studioTheme,setStudioTheme]=useState<Theme>(()=>{
+    try{return localStorage.getItem("hawkeye-studio")==="light"?"light":"dark"}catch{return "dark"}
+  });
   useEffect(() => {
-    document.documentElement.dataset.theme = theme;
+    document.documentElement.dataset.theme = studio?studioTheme:theme;
     try {
       window.localStorage.setItem("hawkeye-theme", theme);
+      window.localStorage.setItem("hawkeye-studio", studioTheme);
     } catch {
       // Theme still works for the current session when storage is unavailable.
     }
-  }, [theme]);
+  }, [theme,studio,studioTheme]);
   const selectedPreviewUrl = selectedVideo?.previewUrl;
   useEffect(() => () => {
     if (selectedPreviewUrl) URL.revokeObjectURL(selectedPreviewUrl);
@@ -769,23 +818,23 @@ function Workspace({uid}:{uid:string}) {
   }
   const content = page === "Overview" ? <Overview runs={runs} openPage={navigate} video={selectedVideo} status={analysisStatus} result={analysisResult}/> : page === "Video Analysis" ? <VideoAnalysis marks={current?.marks??[]} saveMarks={current && selectedVideo ? marks=>update({...current,marks}):undefined} progress={progress} video={selectedVideo} status={analysisStatus} result={analysisResult} settings={settings} onSelectVideo={selectVideo} onReset={resetVideo} onRun={runAnalysis} stage={analysisStage} requestError={requestError} onDuration={duration => {
     if (Number.isFinite(duration)) setSelectedVideo(current => current && { ...current, duration });
-  }}/> : page === "Tracking & Trajectory" ? <Trajectory result={analysisResult} links={links} setLinks={value=>{setLinks(value);if(current)void update({...current,links:Array.from(value)})}}/> : page === "Payload Assessment" ? <><Parcel save={current ? measurements=>{void update({...current,measurements})}:undefined} src={selectedVideo?.previewUrl} choose={() => navigate("Video Analysis")}/>{analysisResult?.assessment && <TrackSummary result={analysisResult}/>}</> : page === "Event Logs" ? <History runs={runs} open={restore} remove={remove} update={update} events={<Logs records={records}/>}/> : page === "Dataset & Model" ? <ModelInfo/> : <Settings settings={settings} onSave={setSettings}/>;
-  return <div className="app">
-    <Header page={page} navigate={navigate} theme={theme} setTheme={setTheme}/>
+  }}/> : page === "Tracking & Trajectory" ? <Trajectory src={selectedVideo?.previewUrl??analysisResult?.annotatedVideoUrl} openVideo={()=>navigate("Video Analysis")} result={analysisResult} links={links} setLinks={value=>{setLinks(value);if(current)void update({...current,links:Array.from(value)})}}/> : page === "Payload Assessment" ? <><Parcel save={current ? measurements=>{void update({...current,measurements})}:undefined} src={selectedVideo?.previewUrl} choose={() => navigate("Video Analysis")}/>{analysisResult?.assessment && <TrackSummary result={analysisResult}/>}</> : page === "Event Logs" ? <History runs={runs} open={restore} remove={remove} update={update} events={<Logs records={records}/>}/> : page === "Dataset & Model" ? <ModelInfo/> : <Settings settings={settings} onSave={setSettings}/>;
+  return <div className={"app"+(studio?" studio":"")} data-theme={studio?studioTheme:theme}>
+    <Header page={page} navigate={navigate} theme={studio?studioTheme:theme} setTheme={studio?setStudioTheme:setTheme}/>
     <main>
       {(error||warning)&&<div className="wrap notice error-notice" role="alert">{error||warning}</div>}
       <div ref={transition} key={page} className="page-transition">
         {page === "Overview" ? content : <div className="wrap workspace">
           <div className="workspace-title">
             <h1>{page==="Event Logs"?"History & logs":page}</h1>
-            {selectedVideo && <span className="source-name"><Icon name="file" size={15}/>{selectedVideo.file.name}</span>}
+            {selectedVideo && page!=="Video Analysis" && <span className="source-name"><Icon name="file" size={15}/>{selectedVideo.file.name}</span>}
+          {page==="Video Analysis" && localOnly && <label className="keep-media"><input type="checkbox" checked={keep} onChange={e=>setKeep(e.target.checked)}/>Save video with results on this device</label>}
           </div>
-          {page==="Video Analysis" && localOnly && <label className="notice mb-4"><input type="checkbox" checked={keep} onChange={e=>setKeep(e.target.checked)}/>Save video files with new analyses in this browser. Results save automatically.</label>}
           {content}
         </div>}
       </div>
     </main>
-    <footer className="wrap"><span>Hawkeye · Academic prototype</span><span>{analysisBackend.label}</span></footer>
+    <footer className="wrap"><span>Hawkeye · Drone video analysis</span><span>{analysisBackend.label}</span></footer>
   </div>;
 }
 
