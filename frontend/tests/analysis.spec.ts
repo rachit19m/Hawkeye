@@ -52,7 +52,7 @@ test("shows the selected track's assessment and its run settings", async ({ page
   await page.route("http://127.0.0.1:8100/process/tracks.mp4", route => route.fulfill({
     json: {
       status: "completed",
-      frames_processed: 5,
+      frames_processed: 5, fps: 25, audit_csv: "/outputs/run/audit.csv",
       analysis_options: { confidence_threshold: 0.2, persistence_frames: 4 },
       tracks: [
         { track_id: 1, detections: 5, assessment: "TRACK PERSISTENT" },
@@ -76,6 +76,11 @@ test("shows the selected track's assessment and its run settings", async ({ page
   await expect(page.getByText("SHORT TRACK", { exact: true })).toBeVisible();
   await expect(page.getByText("The track was detected in 1 frames against a threshold of 4.")).toBeVisible();
   await expect(page.getByText("0.20", { exact: true })).toBeVisible();
+  await expect(page.getByText("Frame 0 · ID 2")).toBeVisible();
+  await expect(page.getByRole("link",{name:"Download frame audit CSV"})).toHaveAttribute("href",/audit.csv/);
+  await page.getByLabel("Summarize raw track").selectOption("1");
+  await expect(page.getByText("TRACK PERSISTENT",{exact:true})).toBeVisible();
+  await expect(page.getByText("The track was detected in 5 frames against a threshold of 4.")).toBeVisible();
   await page.getByRole("button", { name: /Payload Assessment/ }).click();
   await expect(page.getByText("Parcel comparison")).toBeVisible();
   await expect(page.getByLabel("Parcel source")).toHaveAttribute("src", /^blob:/);

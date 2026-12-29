@@ -43,6 +43,9 @@ export type AnalysisResult = {
   analysisOptions: Pick<AnalysisSettings, "confidenceThreshold" | "persistenceFrames">;
   annotatedVideoUrl?: string;
   movementCsvUrl?: string;
+  frameTimes?: number[];
+  fps?: number;
+  auditCsvUrl?: string;
   trajectoryImageUrl?: string;
   tracks: TrackResult[];
   reidLinks?: Record<string, number>;
@@ -97,6 +100,8 @@ type ProcessResponse = {
   reid_links?: Record<string, number>;
   annotated_video?: string;
   movement_csv?: string;
+  audit_csv?: string;
+  fps?: number;
   trajectory_plot?: string | null;
   note?: string;
 };
@@ -323,6 +328,8 @@ export const analysisBackend = {
           : 0,
       annotatedVideoUrl: makeFileUrl(processed.annotated_video),
       movementCsvUrl,
+      fps: processed.fps,
+      auditCsvUrl: makeFileUrl(processed.audit_csv),
       trajectoryImageUrl: makeFileUrl(processed.trajectory_plot),
       tracks,
       reidLinks: processed.reid_links,

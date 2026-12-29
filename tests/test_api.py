@@ -135,6 +135,12 @@ class ApiTests(unittest.TestCase):
             "confidence_threshold": 0.2,
             "persistence_frames": 2,
         })
+        import csv
+        self.assertEqual(result["fps"], 10)
+        audit = self.client.get(result["audit_csv"]).text
+        records = list(csv.DictReader(audit.splitlines()))
+        self.assertEqual({int(row["frame"]) for row in records}, set(range(4)))
+        self.assertEqual(sum(bool(row["output_id"]) for row in records), result["detections"])
         self.assertGreater(result["detections"], 0)
         self.assertIn("PERSISTENT", result["tracks"][0]["assessment"])
         self.assertTrue(self.client.get(result["movement_csv"]).text.startswith("frame,drone_id,"))

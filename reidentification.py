@@ -10,6 +10,8 @@ import numpy as np
 class Segment:
     first: int
     last: int
+    initial_box: tuple = ()
+    last_box: tuple = ()
     head: list = field(default_factory=list)
     tail: deque = field(default_factory=lambda: deque(maxlen=5))
 
@@ -44,11 +46,15 @@ def similarity(tail, head):
 
 class ReturnMatcher:
     def __init__(self, fps):
+        self.short_gap = round(fps)
         self.window = round(10 * fps)
         self.segments = {}
 
     def observe(self, raw, frame, image, box):
         segment = self.segments.setdefault(raw, Segment(frame, frame))
+        if not segment.initial_box:
+            segment.initial_box = tuple(box)
+        segment.last_box = tuple(box)
         segment.last = frame
         feature = describe(image, box)
         if feature is not None:
@@ -56,8 +62,21 @@ class ReturnMatcher:
                 segment.head.append(feature)
             segment.tail.append((frame, feature))
 
+    @staticmethod
+    def nearby(a, b):
+        # A nearby return after a short detector dropout must also match
+        # in size. This never permits simultaneous segments to share an ID.
+        x, y, r, bottom = a
+        u, v, right, end = b
+        w, h, w2, h2 = r-x, bottom-y, right-u, end-v
+        if min(w, h, w2, h2) <= 0 or not (.6 <= w/w2 <= 1.67 and .6 <= h/h2 <= 1.67):
+            return False
+        distance = np.hypot(x+r-u-right, y+bottom-v-end)/2
+        return distance <= .6*(w+h+w2+h2)/4
+
     def links(self):
         incoming, outgoing = defaultdict(list), defaultdict(list)
+        close_in, close_out = defaultdict(list), defaultdict(list)
         ordered = sorted(self.segments.items(), key=lambda item: item[1].first)
         ends = sorted(self.segments.items(), key=lambda item: item[1].last)
         active = {}
@@ -73,6 +92,10 @@ class ReturnMatcher:
                     continue
                 tail = [f for frame, f in old.tail if old.last - frame < 10]
                 score = similarity(tail, new.head)
+                if (new.first-old.last <= self.short_gap and
+                        self.nearby(old.last_box, new.initial_box)):
+                    close_in[raw].append((score, key))
+                    close_out[key].append((score, raw))
                 if score >= 0.75:
                     incoming[raw].append((score, key))
                     outgoing[key].append((score, raw))
@@ -84,9 +107,20 @@ class ReturnMatcher:
                 return ranked[0][1]
             return None
 
+        def neighbor(options):
+            # Require exactly one plausible source and destination, with
+            # repeated appearance evidence. Leave competing matches separate.
+            if len(options) == 1 and options[0][0] >= .4:
+                return options[0][1]
+            return None
+
         links = {}
         for raw, _ in ordered:
             previous = unique(incoming[raw])
             if previous is not None and unique(outgoing[previous]) == raw:
                 links[raw] = links.get(previous, previous)
+            elif not incoming[raw]:
+                near = neighbor(close_in[raw])
+                if near is not None and not outgoing[near] and neighbor(close_out[near]) == raw:
+                    links[raw] = links.get(near, near)
         return links
