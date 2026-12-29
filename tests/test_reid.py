@@ -61,3 +61,31 @@ class TestReturns(unittest.TestCase):
             self.segment(2, 0)
             self.assertFalse(self.matcher.links())
             self.assertFalse(ReturnMatcher.nearby((0, 0, 20, 20), (50, 50, 70, 70)))
+
+    def test_turn_with_asymmetric_silhouette(self):
+        image = np.zeros((72, 72, 3), dtype=np.uint8)
+        image[24:48, 19:28] = 230
+        image[30:36, 28:50] = 170
+        for frame in range(5):
+            self.matcher.observe(1, frame, image, (12, 12, 60, 60))
+            self.matcher.observe(3, frame + 6, np.fliplr(image), (12, 12, 60, 60))
+        self.assertEqual(self.matcher.links(), {3: 1})
+
+    def test_turn_does_not_join_unrelated_nearby_shapes(self):
+        self.segment(1, 0)
+        self.segment(2, 6, "vertical")
+        self.assertFalse(self.matcher.links())
+
+    def test_profile_change_is_local_and_time_limited(self):
+        import cv2
+
+        wide = np.zeros((72, 72, 3), dtype=np.uint8)
+        wide[22:49, 20:30] = 230
+        narrow = np.zeros_like(wide)
+        narrow[12:60, 27:45] = cv2.resize(wide[12:60, 12:60], (18, 48))
+        for start in (6, 11):
+            matcher = ReturnMatcher(10)
+            for frame in range(5):
+                matcher.observe(1, frame, wide, (12, 12, 60, 60))
+                matcher.observe(2, frame+start, narrow, (27, 12, 45, 60))
+            self.assertEqual(matcher.links(), {2: 1} if start == 6 else {})

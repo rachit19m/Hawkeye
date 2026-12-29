@@ -50,3 +50,39 @@ test("a returning object can reclaim its location without stealing the visible n
   ])
   expect(associate([absent], [box(94)], 0.85)).toEqual([undefined])
 })
+
+const established = (x: number, vx = 0) => ({
+  ...track(x, vx),
+  detections: [box(x, 0), box(x, 1), box(x, 2)],
+})
+
+test("a sharp reversal after missed frames keeps the old ID and a visible neighbor", () => {
+  const turning = established(70, 240)
+  const other = established(135)
+  const reversed = box(62, 6)
+  const matches = associate([turning, other], [box(135, 6), reversed], 0.14)
+  expect(matches[0]).toBe(other)
+  expect(matches[1]).toBe(turning)
+  updateMotion(turning, reversed, 0.14)
+  expect(turning.vx).toBeLessThan(0)
+  expect(associate([turning], [box(59, 7)], 0.18)[0]).toBe(turning)
+})
+
+test("a turn in place can narrow the silhouette then widen it again", () => {
+  const turning = established(50)
+  const profile = { ...box(51, 3), width: 9 }
+  expect(associate([turning], [profile], 0.04)[0]).toBe(turning)
+  updateMotion(turning, profile, 0.04)
+  expect(associate([turning], [box(50, 4)], 0.08)[0]).toBe(turning)
+})
+
+test("turn recovery declines ambiguous, stale and distant candidates", () => {
+  const a = established(50)
+  const b = established(58)
+  const profile = { ...box(53, 3), width: 9 }
+  expect(associate([a, b], [profile], 0.04)).toEqual([undefined])
+  expect(associate([a], [profile, { ...profile, x: 46 }], 0.04)).toEqual([undefined, undefined])
+  expect(associate([a], [profile], 0.8)).toEqual([undefined])
+  expect(associate([a], [{ ...profile, x: 75 }], 0.04)).toEqual([undefined])
+  expect(associate([a], [profile, box(50)], 0.04)).toEqual([undefined, a])
+})

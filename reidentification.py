@@ -44,9 +44,25 @@ def similarity(tail, head):
     return float(np.median(scores))
 
 
+def turn_similarity(tail, head):
+    """Require a consistent changed view across multiple observations."""
+    if min(len(tail), len(head)) < 3:
+        return 0
+    scores = []
+    for a, color, w, h in tail:
+        for b, other, width, height in head:
+            if (np.max(np.abs(color-other)) > 45 or
+                    not .65 <= np.hypot(w, h)/np.hypot(width, height) <= 1.54):
+                scores.append((0., 0., 0.))
+                continue
+            scores.append((np.sum(a * b), np.sum(a * np.fliplr(b)), np.sum(a * np.flip(b))))
+    return float(np.max(np.median(scores, axis=0)))
+
+
 class ReturnMatcher:
     def __init__(self, fps):
         self.short_gap = round(fps)
+        self.turn_gap = max(1, int(.3 * fps))
         self.window = round(10 * fps)
         self.segments = {}
 
@@ -74,6 +90,18 @@ class ReturnMatcher:
         distance = np.hypot(x+r-u-right, y+bottom-v-end)/2
         return distance <= .6*(w+h+w2+h2)/4
 
+    @staticmethod
+    def turn_geometry(a, b):
+        x, y, r, bottom = a
+        u, v, right, end = b
+        w, h, w2, h2 = r-x, bottom-y, right-u, end-v
+        if min(w, h, w2, h2) <= 0:
+            return False
+        span, other = np.hypot(w, h), np.hypot(w2, h2)
+        distance = np.hypot(x+r-u-right, y+bottom-v-end)/2
+        return (distance <= .38 * min(span, other) and .65 <= span/other <= 1.54
+                and .3 <= (w*h)/(w2*h2) <= 3.33)
+
     def links(self):
         incoming, outgoing = defaultdict(list), defaultdict(list)
         close_in, close_out = defaultdict(list), defaultdict(list)
@@ -92,10 +120,18 @@ class ReturnMatcher:
                     continue
                 tail = [f for frame, f in old.tail if old.last - frame < 10]
                 score = similarity(tail, new.head)
-                if (new.first-old.last <= self.short_gap and
-                        self.nearby(old.last_box, new.initial_box)):
-                    close_in[raw].append((score, key))
-                    close_out[key].append((score, raw))
+                gap = new.first - old.last
+                turn = gap <= self.turn_gap and self.turn_geometry(old.last_box, new.initial_box)
+                if turn or (gap <= self.short_gap and self.nearby(old.last_box, new.initial_box)):
+                    # A view change is only evidence for a brief local split.
+                    # Keep long-range re-identification and its thresholds intact.
+                    local = score
+                    if turn and score < .4:
+                        changed = turn_similarity(tail, new.head)
+                        if changed >= .8:
+                            local = changed
+                    close_in[raw].append((local, key))
+                    close_out[key].append((local, raw))
                 if score >= 0.75:
                     incoming[raw].append((score, key))
                     outgoing[key].append((score, raw))
