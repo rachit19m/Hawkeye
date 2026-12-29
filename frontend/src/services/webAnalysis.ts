@@ -229,7 +229,7 @@ export async function webAnalysis({video,settings,signal,onStage,onProgress}:Ana
             const x=(p.x-p.width/2)*factor,y=(p.y-p.height/2)*factor;
             draw.strokeStyle=p===motion?"#ffcc66":"#4be6c1";draw.lineWidth=2;draw.strokeRect(x,y,p.width*factor,p.height*factor);
             draw.font="bold 15px sans-serif";
-            const label=p===motion?`ID ${id} · motion estimate`:links[id]?`ID ${links[id]} · estimated (raw ${id})`:`ID ${id}`;
+            const label=`ID ${links[id]??id}`;
             const left=Math.max(0,Math.min(x,view.width-draw.measureText(label).width-8)),top=Math.max(0,y-22);
             draw.fillStyle="#111";draw.fillRect(left,top,draw.measureText(label).width+8,22);
             draw.fillStyle="#fff";draw.fillText(label,left+4,top+16);

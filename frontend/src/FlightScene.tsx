@@ -15,22 +15,22 @@ function Terrain() {
       canvas.width = w * scale;
       canvas.height = h * scale;
       ctx.scale(scale,scale);
-      const step = Math.max(3.6, w / 380);
+      const step = Math.max(4.3,w/330);
       ctx.fillStyle = "#397bf6";
-      for (let row=0;row<72;row++) {
-        const depth = row/72;
+      for (let row=0;row<48;row++) {
+        const depth = row/48;
         ctx.beginPath();
         for (let x=-step; x<w+step; x+=step) {
           const u = x/w;
-          const crest = .16 * Math.sin(u*11-depth*5) + .052*Math.cos(u*23+depth*6)
+          const crest = .085 * Math.sin(u*12-depth*3) + .057*Math.cos(u*19+depth*4)
             + .018*Math.sin(u*39+depth*5);
-          const y = h * (.79 + depth*.42 - crest - .13*Math.cos(u*6.28));
+          const y = h * (.925 + depth*.26 - crest - .11*Math.cos(u*6.28));
           const px = x + 11*Math.sin(u*7+depth*7);
           const r = .76+.38*depth;
           ctx.moveTo(px+r,y);
           ctx.arc(px,y,r,0,Math.PI*2);
         }
-        ctx.globalAlpha = .20+.39*depth;
+        ctx.globalAlpha = .22+.37*depth;
         ctx.fill();
       }
     });
@@ -66,7 +66,19 @@ export default function FlightScene() {
   return <>
     <Terrain/>
     <div className="flight-scene">
-      <div className="viewfinder" aria-hidden="true"><i/><i/><i/><i/></div>
+      <svg className="instrument" aria-hidden="true" viewBox="0 0 620 500" fill="none" stroke="currentColor">
+        <g transform="translate(310 246)">
+          <circle r="208" opacity=".24" strokeDasharray="2 5"/>
+          <circle r="178" opacity=".17"/>
+          <circle r="135" opacity=".16" strokeDasharray="4 7"/>
+          {Array.from({length:120},(_,i)=><path key={i} d={`M0 -190v${i%10===0?11:i%5===0?7:3}`} transform={`rotate(${i*3})`} strokeWidth={i%10===0?1.55:1} opacity={i%10===0?.7:.3}/>)}
+          <path d="M-208 0H208M0 -208V208" strokeDasharray="3 7" opacity=".2"/>
+          <path d="M-6 -214H6L0 -205Z" fill="currentColor"/>
+          <path d="M-177 -109a208 208 0 0 1 85 -77M177 109a208 208 0 0 1 -85 77" strokeWidth="2"/>
+          {[[-268,-161],[268,-161],[268,161],[-268,161]].map(([x,y])=><path key={x+"-"+y} d={`M${x-5} ${y}h10m-5 -5v10`}/>)}
+        </g>
+      </svg>
+      <div className="drone-shadow"/>
       {!ready && <img src="/quadcopter.webp" alt="Quadcopter" className="model-poster"/>}
       <canvas className="motion-canvas" ref={ref} data-ready={ready}
         tabIndex={ready ? 0 : -1} aria-hidden={!ready}
@@ -85,6 +97,9 @@ export default function FlightScene() {
           </svg>
           Drag to rotate
         </span>
+        <button type="button" onClick={()=>scene.current?.top()} aria-label="Top view" title="Top view">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><path d="m12 3 10 6-10 6L2 9Zm-10 12 10 6 10-6"/></svg>
+        </button>
         <button type="button" onClick={()=>scene.current?.reset()} aria-label="Reset 3D view" title="Reset 3D view">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M3 11a9 9 0 119 10 9 9 0 01-8-5M3 4v7h7"/></svg>
         </button>
