@@ -56,6 +56,22 @@ export function isolated(image: Uint8ClampedArray, box: Box) {
   )
 }
 
+// A second scale sometimes detects only a peripheral part (e.g. the skids).
+// Keep that observation separate for a few frames. Otherwise the predicted
+// center follows the part and a new track claims the returning full box.
+function partialView(t: Motion, b: Box, time: number) {
+  const dt = time - t.time
+  if (dt < 0 || dt > 0.18 || (t.detections?.length ?? 0) < 3) return false
+  const a = t.last
+  if (b.width > 0.75 * a.width || b.height > 0.75 * a.height ||
+      b.width * b.height > 0.45 * a.width * a.height) return false
+  const offset = Math.max(
+    Math.abs(b.x - a.x - dt * t.vx) / a.width,
+    Math.abs(b.y - a.y - dt * t.vy) / a.height,
+  )
+  return offset >= 0.25 && offset <= 0.55
+}
+
 function affinity(t: Motion, b: Box, time: number) {
   const a = t.last,
     dt = time - t.time
@@ -65,7 +81,7 @@ function affinity(t: Motion, b: Box, time: number) {
     a.height / b.height,
     b.height / a.height,
   )
-  if (ratio > 2.2 || dt < 0 || dt > 1) return 0
+  if (ratio > 2.2 || dt < 0 || dt > 1 || partialView(t, b, time)) return 0
   const horizon = Math.min(dt, 0.15)
   const distance = Math.hypot(
     b.x - a.x - horizon * t.vx,
@@ -160,7 +176,8 @@ export function associate<T extends Motion>(
     const track = nearby[0]
     const gap = time - track.time
     if (assigned.has(track) || (track.detections?.length ?? 0) < 3 ||
-        gap <= 0 || gap > 0.3 || !compatibleTurn(track.last, box)) return
+        gap <= 0 || gap > 0.3 || partialView(track, box, time) ||
+        !compatibleTurn(track.last, box)) return
     if (boxes.some((other, j) => i !== j && nearLastCenter(track.last, other))) return
     result[i] = track
     assigned.add(track)
