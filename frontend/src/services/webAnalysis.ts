@@ -1,3 +1,4 @@
+import { numberTracks } from "./trackIds";
 import { silhouettes, paths, inspectTiles, supportedRuns } from "./distant";
 import { background, foreground, gray, motionGaps, trace, type Center, type MotionEstimate } from "./motion";
 import { TrackEvidence, associate, duplicate, isolated, updateMotion, type Box } from "./association";
@@ -234,12 +235,13 @@ export async function webAnalysis({video,settings,signal,onStage,onProgress}:Ana
       for(const point of points)estimates.set(point.frame,{...point,id:String(id)});
     }
   }
+  const {segment,display,reidLinks}=numberTracks(confirmed,links);
   const report=["frame,seconds,scale,isolated,center_x,center_y,width,height,confidence,raw_id,output_id"];
   for(const [i,row] of rows.entries()){
     if(!row.length&&!estimates.has(i))report.push([i,frameTimes[i],"none","","","","","","","",""].join(","));
-    row.forEach(({id,point:p},j)=>report.push([i,frameTimes[i],audit[i][j],p.x,p.y,p.width,p.height,p.confidence,id,ids.has(id)?links[id]??id:""].join(",")));
+    row.forEach(({id,point:p},j)=>report.push([i,frameTimes[i],audit[i][j],p.x,p.y,p.width,p.height,p.confidence,id,ids.has(id)?display(id):""].join(",")));
     const motion=estimates.get(i);
-    if(motion)report.push([i,frameTimes[i],"motion","",motion.x,motion.y,motion.width,motion.height,"","",motion.id].join(","));
+    if(motion)report.push([i,frameTimes[i],"motion","",motion.x,motion.y,motion.width,motion.height,"","",display(motion.id)].join(","));
     rows[i]=row.filter(r=>ids.has(r.id));
   }
   let annotatedVideoUrl:string|undefined;
@@ -265,7 +267,7 @@ export async function webAnalysis({video,settings,signal,onStage,onProgress}:Ana
             const x=(p.x-p.width/2)*factor,y=(p.y-p.height/2)*factor;
             draw.strokeStyle=p===motion?"#ffcc66":"#4be6c1";draw.lineWidth=2;draw.strokeRect(x,y,p.width*factor,p.height*factor);
             draw.font="bold 15px sans-serif";
-            const label=`ID ${links[id]??id}`;
+            const label=`ID ${display(id)}`;
             const left=Math.max(0,Math.min(x,view.width-draw.measureText(label).width-8)),top=Math.max(0,y-22);
             draw.fillStyle="#111";draw.fillRect(left,top,draw.measureText(label).width+8,22);
             draw.fillStyle="#fff";draw.fillText(label,left+4,top+16);
@@ -278,15 +280,15 @@ export async function webAnalysis({video,settings,signal,onStage,onProgress}:Ana
       annotatedVideoUrl=URL.createObjectURL(new Blob([target.buffer!],{type:"video/webm"}));
     }catch(error){await out.cancel().catch(()=>{});signal?.throwIfAborted();console.warn("WebM export unavailable",error)}
   }
-  const csv=["frame,drone_id,center_x,center_y,width,height,confidence,reid_id",...rows.flatMap(row=>row.map(({id,point:p})=>[p.frame,id,p.x,p.y,p.width,p.height,p.confidence,links[id]??id].join(",")))];
+  const csv=["frame,drone_id,center_x,center_y,width,height,confidence,reid_id,raw_id",...rows.flatMap(row=>row.map(({id,point:p})=>[p.frame,segment(id),p.x,p.y,p.width,p.height,p.confidence,display(id),id].join(",")))];
   const timestamp=new Date().toISOString(),threshold=settings.persistenceFrames;
   const status=(count:number)=>count>=threshold?"TRACK PERSISTENT":"SHORT TRACK";
   const primary=confirmed[0]?.detections.length;
   return {id:timestamp,videoName:video.name,processedAt:timestamp,frameCount:rows.length,analysisOptions:settings,
-    frameTimes,motionEstimates:[...estimates.values()],auditCsvUrl:URL.createObjectURL(new Blob([report.join("\n")],{type:"text/csv"})),
+    frameTimes,motionEstimates:[...estimates.values()].map(p=>({...p,id:display(p.id)})),auditCsvUrl:URL.createObjectURL(new Blob([report.join("\n")],{type:"text/csv"})),
     annotatedVideoUrl,movementCsvUrl:URL.createObjectURL(new Blob([csv.join("\n")],{type:"text/csv"})),
-    reidLinks:links,tracks:confirmed.map(({id,detections})=>({id,detections})),
+    reidLinks,tracks:confirmed.map(({id,detections})=>({id:segment(id),rawId:id,detections})),
     assessment:primary?{status:status(primary),persistent:primary>=threshold,detectedFrames:primary,thresholdFrames:threshold}:undefined,
-    events:confirmed.map(t=>({id:t.id,timestamp,videoTime:t.start.toFixed(2)+" s",video:video.name,trackId:"Track "+t.id,
+    events:confirmed.map(t=>({id:segment(t.id),segmentId:segment(t.id),timestamp,videoTime:t.start.toFixed(2)+" s",video:video.name,trackId:"Track "+display(t.id),
       confidence:t.detections.reduce((s,p)=>s+p.confidence,0)/t.detections.length,frames:t.detections.length,status:status(t.detections.length),verification:"Unreviewed",source:"analysis"}))};
 }

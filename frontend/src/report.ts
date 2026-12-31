@@ -56,9 +56,9 @@ export function report(r: AnalysisResult) {
     ;["Raw ID","Display ID","First frame","Last frame","Detections","Mean conf."].forEach((h,i)=>label(cols[i],313,h,9,true,blue))
     line(323)
     if(!r.tracks.length) label(40,350,"No confirmed detections in this recording.")
-    r.tracks.slice(page*rows,(page+1)*rows).forEach(({id,detections:d},i)=>{
+    r.tracks.slice(page*rows,(page+1)*rows).forEach(({id,rawId,detections:d},i)=>{
       const conf=d.length?(100*d.reduce((a,b)=>a+b.confidence,0)/d.length).toFixed(1)+"%":"-"
-      ;[id,r.reidLinks?.[id]??id,d[0]?.frame??"-",d.at(-1)?.frame??"-",d.length,conf].forEach((v,j)=>label(cols[j],340+21*i,String(v).slice(0,12)))
+      ;[rawId??id,r.reidLinks?.[id]??id,d[0]?.frame??"-",d.at(-1)?.frame??"-",d.length,conf].forEach((v,j)=>label(cols[j],340+21*i,String(v).slice(0,12)))
       line(347+21*i)
     })
     label(40,748,"Reading this report",11,true)
