@@ -9,6 +9,7 @@ export type DetectionPoint = {
 };
 
 export type TrackResult = {
+  rawId?: string;
   id: string;
   detections: DetectionPoint[];
 };
@@ -22,6 +23,7 @@ export type AssessmentResult = {
 };
 
 export type AnalysisEvent = {
+  segmentId?: string;
   id: string;
   timestamp: string;
   videoTime: string;
@@ -85,6 +87,7 @@ export class AnalysisBusyError extends Error {
 }
 
 type BackendTrack = {
+  raw_id?: string | number;
   track_id?: string | number;
   detections?: number;
   mean_confidence?: number;
@@ -289,6 +292,11 @@ export const analysisBackend = {
       }
     }
 
+    const rawIds = new Map(backendTracks.map(t => [String(t.track_id), t.raw_id]));
+    for (const t of tracks) {
+      const raw = rawIds.get(t.id);
+      if (raw != null) t.rawId = String(raw);
+    }
     const timestamp = new Date().toISOString();
     const primaryTrack = backendTracks.find(track => String(track.track_id) === tracks[0]?.id);
     const analysisOptions = {
@@ -301,7 +309,8 @@ export const analysisBackend = {
       timestamp,
       videoTime: "—",
       video: uploaded.filename ?? video.name,
-      trackId: `Track ${track.track_id ?? index + 1}`,
+      segmentId: String(track.track_id ?? index + 1),
+      trackId: `Track ${processed.reid_links?.[String(track.track_id)] ?? track.track_id ?? index + 1}`,
       confidence:
         typeof track.mean_confidence === "number"
           ? track.mean_confidence

@@ -381,10 +381,11 @@ function VideoAnalysis({ marks, saveMarks, progress, video, status, result, sett
   const motionByFrame=useMemo(()=>new Map(result?.motionEstimates?.map(p=>[p.frame,p.id])),[result]);
   const motionId=motionByFrame.get(frame);
   const ids=visible.get(frame)??[];
+  const rawIds=useMemo(()=>new Map(result?.tracks.map(t=>[t.id,t.rawId??t.id])),[result]);
   const trackLabel=(id:string)=>result?.reidLinks?.[id]
-    ? "ID "+result.reidLinks[id]+" (estimated, raw "+id+")" : "ID "+id;
+    ? "ID "+result.reidLinks[id]+" (estimated, raw "+rawIds.get(id)+")" : "ID "+id;
   const track = result?.tracks.find(t=>t.id===choice)??result?.tracks[0];
-  const event=result?.events.find(e=>e.trackId==="Track "+track?.id);
+  const event=result?.events.find(e=>e.segmentId ? e.segmentId===track?.id : e.trackId==="Track "+track?.id);
   const assessment=track===result?.tracks[0]?result?.assessment:event&&result?{
     status:event.status,detectedFrames:event.frames,thresholdFrames:result.analysisOptions.persistenceFrames,
     explanation:undefined
@@ -482,7 +483,7 @@ function VideoAnalysis({ marks, saveMarks, progress, video, status, result, sett
             {!!result.motionEstimates?.length && <small>Amber boxes mark {result.motionEstimates.length} motion estimates supported by nearby detections. Estimates have no confidence score and are excluded from detection statistics.</small>}
             {result.auditCsvUrl && <><a href={result.auditCsvUrl.startsWith("blob:")?result.auditCsvUrl:result.auditCsvUrl+"?download=true"} download="hawkeye-frame-audit.csv">Download frame audit CSV</a>
 </>}
-          </div>}{track && lastDetection ? <><div className="detection-score"><meter max={1} value={meanConfidence??0} aria-label="Mean detection confidence"/><div><span>MEAN CONFIDENCE</span><strong>{((meanConfidence ?? 0) * 100).toFixed(1)}%</strong></div></div><div className="data-list"><div><span>Last centre coordinate</span><strong>{lastDetection.x.toFixed(0)} × {lastDetection.y.toFixed(0)} px</strong></div><div><span>Frame range</span><strong>{track.detections[0]?.frame ?? "—"}–{lastDetection.frame}</strong></div><div><span>Detection count</span><strong>{track.detections.length}</strong></div><div><span>Track ID</span><strong>{track.id}</strong></div></div></> : <div className="compact-empty"><Icon name="target" size={22}/><strong>{result?"No AI detections":"No detection result"}</strong><span>{result?"No track passed the confidence and consistency checks. A drone may still be visible.":"Results appear only after Hawkeye processes a video."}</span></div>}</Card>
+          </div>}{track && lastDetection ? <><div className="detection-score"><meter max={1} value={meanConfidence??0} aria-label="Mean detection confidence"/><div><span>MEAN CONFIDENCE</span><strong>{((meanConfidence ?? 0) * 100).toFixed(1)}%</strong></div></div><div className="data-list"><div><span>Last centre coordinate</span><strong>{lastDetection.x.toFixed(0)} × {lastDetection.y.toFixed(0)} px</strong></div><div><span>Frame range</span><strong>{track.detections[0]?.frame ?? "—"}–{lastDetection.frame}</strong></div><div><span>Detection count</span><strong>{track.detections.length}</strong></div><div><span>Track ID</span><strong>{result?.reidLinks?.[track.id]??track.id}</strong></div></div></> : <div className="compact-empty"><Icon name="target" size={22}/><strong>{result?"No AI detections":"No detection result"}</strong><span>{result?"No track passed the confidence and consistency checks. A drone may still be visible.":"Results appear only after Hawkeye processes a video."}</span></div>}</Card>
         <Card><CardHeader title="Analysis configuration" eyebrow="PIPELINE"/><div className="data-list"><div><span>Detection model</span><strong>Custom YOLO11n</strong></div><div><span>Tracking method</span><strong>{analysisBackend.isConfigured ? "BoT-SORT" : "Motion + Re-ID"}</strong></div><div><span>Confidence threshold</span><strong>{(result?.analysisOptions ?? settings).confidenceThreshold.toFixed(2)}</strong></div><div><span>Persistence threshold</span><strong>{(result?.analysisOptions ?? settings).persistenceFrames} frames</strong></div></div></Card>
       </div>
     </div>
@@ -531,7 +532,7 @@ function Trajectory({ result, links, setLinks, src, openVideo }: {
     <div className="section-lead"><div><Badge tone="good">Analysis result</Badge><div className="section-title">Track {track.id}</div><p>Coordinate data from {result?.videoName}.</p></div><div className="trajectory-actions">{groups.length > 1 && <select value={track?.id} onChange={event => {setSelectedTrackId(event.target.value); setCandidate(""); setHighlightFrame(null)}} aria-label="Select track">{groups.map(item => <option key={item.id} value={item.id}>Track {item.id}</option>)}</select>}<div className="view-switch"><button className={view === "trajectory" ? "active" : ""} onClick={() => setView("trajectory")}>Trajectory</button><button className={view === "detections" ? "active" : ""} onClick={() => setView("detections")}>Frame detections</button></div></div></div>
     {result && view==="trajectory" && <PathReview src={src} result={result} selected={track.id} groups={groups} onSelect={id=>{setSelectedTrackId(id);setCandidate("");setHighlightFrame(null)}}/>}
     {track && points.length > 0 && <Card>
-      <CardHeader title="Return review" eyebrow={`REVIEW ID ${track.id} · RAW TRACKS ${track.parts.map(p => p.id).join(", ")}`}/>
+      <CardHeader title="Return review" eyebrow={`REVIEW ID ${track.id} · RAW TRACKS ${track.parts.map(p => p.rawId??p.id).join(", ")}`}/>
       {track.parts.some(part => String(result?.reidLinks?.[part.id]) === track.id) &&
         <p role="status">Automatic Re-ID · Estimated from appearance or motion. Separate linked tracks to undo in this view. The annotated video retains the original estimate.</p>}
       <p>Last seen at frame {points.at(-1)?.frame}. Compare the video before linking a later track. Similar size and position cannot prove identity. Review links belong to this analysis.</p>

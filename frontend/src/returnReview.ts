@@ -15,7 +15,7 @@ export function reviewGroups(tracks: TrackResult[], links: Links) {
     id,
     parts,
     detections: parts.flatMap(part => part.detections.map(point => ({
-      ...point, rawId: part.id,
+      ...point, rawId: part.rawId ?? part.id,
     }))).sort((a,b) => a.frame - b.frame),
   }));
 }

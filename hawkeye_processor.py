@@ -17,6 +17,7 @@ from ultralytics.trackers.bot_sort import BOTSORT
 from ultralytics.utils import IterableSimpleNamespace, YAML
 from scaled_detection import ScaleDetector, TrackEvidence
 from reidentification import ReturnMatcher
+from track_ids import number_tracks
 
 
 logger = logging.getLogger(__name__)
@@ -136,10 +137,8 @@ def process_video(
 
     confirmed = {raw for raw, track in evidence.items() if track.confirmed(frame_number)}
     matcher.segments = {k: v for k, v in matcher.segments.items() if k in confirmed}
-    links = matcher.links()
     rows = [row for row in rows if row["drone_id"] in confirmed]
-    for row in rows:
-        row["reid_id"] = links.get(row["drone_id"], row["drone_id"])
+    display, links = number_tracks(rows, matcher.links())
     audit_path = output_dir / f"{base_name}_frame_audit.csv"
     with audit_path.open("w", newline="") as handle:
         writer = csv.writer(handle)
@@ -147,7 +146,7 @@ def process_video(
                          "width", "height", "confidence", "raw_id", "output_id"])
         for entry in audit:
             raw = entry[-1]
-            writer.writerow([*entry, links.get(raw, raw) if raw in confirmed else ""])
+            writer.writerow([*entry, display.get(raw, "")])
     # Always render from the same rows as the CSV. A detector observation
     # without a confirmed ID must never leak into the annotated video.
     render_linked(video_path, annotated_path, rows, frame_number, fps, width, height)
@@ -155,7 +154,7 @@ def process_video(
 
     columns = [
         "frame", "drone_id", "center_x", "center_y",
-        "width", "height", "confidence", "reid_id",
+        "width", "height", "confidence", "reid_id", "raw_id",
     ]
     data = pd.DataFrame(rows, columns=columns)
     data.to_csv(csv_path, index=False)
@@ -183,7 +182,7 @@ def process_video(
             marker=".",
             markersize=3,
             linewidth=1.5,
-            label=f"ID {track_id}",
+            label=f"ID {links.get(track_id, track_id)}",
         )
         axes.scatter(track["center_x"].iloc[0], track["center_y"].iloc[0], marker="o")
         axes.scatter(track["center_x"].iloc[-1], track["center_y"].iloc[-1], marker="x")
@@ -206,6 +205,7 @@ def process_video(
         movement = track["movement_pixels"].dropna()
         tracks.append({
             "track_id": int(track_id),
+            "raw_id": int(track["raw_id"].iloc[0]),
             "detections": int(len(track)),
             "mean_confidence": round(float(track["confidence"].mean()), 3),
             "average_displacement_pixels": (
