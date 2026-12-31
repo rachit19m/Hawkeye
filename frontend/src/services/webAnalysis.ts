@@ -1,3 +1,4 @@
+import { silhouettes, paths, inspectTiles, supportedRuns } from "./distant";
 import { background, foreground, gray, motionGaps, trace, type Center, type MotionEstimate } from "./motion";
 import { TrackEvidence, associate, duplicate, isolated, updateMotion, type Box } from "./association";
 import * as ort from "onnxruntime-web/wasm";
@@ -84,13 +85,22 @@ export async function webAnalysis({video,settings,signal,onStage,onProgress}:Ana
   const frameTimes:number[]=[],audit:string[][]=[];
   const samples:Uint8Array[]=[];
   let firstTime=0,extraUntil=0,nextProbe=0;
-  async function detect(image:Uint8ClampedArray,frame:number,packed:boolean,boxes:Box[]){
+  const spots:(ReturnType<typeof silhouettes>[number]|undefined)[]=[];
+  const estimates=new Map<number,MotionEstimate>();
+  const recovered:(TrackResult & {start:number})[]=[];
+  async function predict(image:Uint8ClampedArray){
     const n=640*640,data=new Float32Array(3*n);
     for(let i=0;i<n;i++){
       data[i]=image[i*4]/255;data[n+i]=image[i*4+1]/255;data[2*n+i]=image[i*4+2]/255;
     }
     const predicted=await session.run({[session.inputNames[0]]:new ort.Tensor("float32",data,[1,3,640,640])});
     const output=predicted[session.outputNames[0]],raw=output.data as Float32Array,count=output.dims[2];
+    const copy=raw.slice();
+    output.dispose();
+    return {raw:copy,count};
+  }
+  async function detect(image:Uint8ClampedArray,frame:number,packed:boolean,boxes:Box[]){
+    const {raw,count}=await predict(image);
     const candidates:Box[]=[];
     for(let i=0;i<count;i++)if(raw[4*count+i]>=settings.confidenceThreshold){
       const u=raw[i],v=raw[count+i];
@@ -100,7 +110,6 @@ export async function webAnalysis({video,settings,signal,onStage,onProgress}:Ana
       if(x<dx||x>=640-dx||y<dy||y>=640-dy)continue;
       candidates.push({frame,x,y,width:raw[2*count+i]/factor,height:raw[3*count+i]/factor,confidence:raw[4*count+i]});
     }
-    output.dispose();
     for(const box of candidates.sort((a,b)=>b.confidence-a.confidence)){
       if(!boxes.some(b=>duplicate(b,box)))boxes.push(box);
     }
@@ -120,6 +129,8 @@ export async function webAnalysis({video,settings,signal,onStage,onProgress}:Ana
       frameTimes.push(seconds);
       const image=ctx.getImageData(0,0,640,640).data;
       if(samples.length<7&&seconds>=duration*(samples.length+1)/8)samples.push(gray(image));
+      const isolatedSpots=silhouettes(image,dx,dy);
+      spots.push(isolatedSpots.length===1?isolatedSpots[0]:undefined);
       const boxes:Box[]=[];
       await detect(image,frame,false,boxes);
       const full=boxes.length;
@@ -156,15 +167,40 @@ export async function webAnalysis({video,settings,signal,onStage,onProgress}:Ana
       onProgress?.(Math.min(99,Math.floor(100*time/duration)));
       await new Promise(resolve=>setTimeout(resolve,0));
     }
+    // A separate pass for tiny subjects. Never replace an existing track.
+    if(rows.length&&!tracks.some(t=>t.evidence.confirmed(rows.length))){
+      const segments=paths(spots,frameTimes);
+      if(segments.length)onStage?.("loading");
+      const hits=await inspectTiles(sink,small,segments,dx,dy,settings.confidenceThreshold,predict,signal);
+      for(const segment of segments){
+        for(const run of supportedRuns(segment,hits,frameTimes)){
+          const id=String(tracks.length+recovered.length+1);
+          const detections:Box[]=[];
+          for(const c of run){
+            const frame=c.frame,b=hits.get(frame);
+            if(b){
+              const point={frame,x:(b.x-dx)/scale,y:(b.y-dy)/scale,width:b.width/scale,height:b.height/scale,confidence:b.confidence};
+              detections.push(point);
+              rows[frame].push({id,point});
+              audit[frame].push("zoom,1");
+            }else{
+              estimates.set(frame,{frame,id,x:(c.x-dx)/scale,y:(c.y-dy)/scale,
+                width:(c.w+14)/scale,height:(c.h+10)/scale});
+            }
+          }
+          recovered.push({id,detections,start:frameTimes[detections[0].frame]});
+        }
+      }
+    }
   }finally{await session.release()}
   if(!rows.length)throw Error("No video frames decoded.");
   signal?.throwIfAborted();
-  const confirmed=tracks.filter(t=>t.evidence.confirmed(rows.length));
+  const regular=tracks.filter(t=>t.evidence.confirmed(rows.length));
+  const confirmed=[...regular,...recovered];
   const ids=new Set(confirmed.map(t=>t.id));
-  const links=match(confirmed);
+  const links=match(regular);
   onStage?.("loading");
-  const estimates=new Map<number,MotionEstimate>();
-  const gaps=motionGaps(confirmed,frameTimes,scale);
+  const gaps=motionGaps(regular,frameTimes,scale);
   if(gaps.length&&samples.length===7){
     const bg=background(samples);
     const centers:Center[][]=rows.map(()=>[]);
@@ -200,7 +236,7 @@ export async function webAnalysis({video,settings,signal,onStage,onProgress}:Ana
   }
   const report=["frame,seconds,scale,isolated,center_x,center_y,width,height,confidence,raw_id,output_id"];
   for(const [i,row] of rows.entries()){
-    if(!row.length)report.push([i,frameTimes[i],"none","","","","","","","",""].join(","));
+    if(!row.length&&!estimates.has(i))report.push([i,frameTimes[i],"none","","","","","","","",""].join(","));
     row.forEach(({id,point:p},j)=>report.push([i,frameTimes[i],audit[i][j],p.x,p.y,p.width,p.height,p.confidence,id,ids.has(id)?links[id]??id:""].join(",")));
     const motion=estimates.get(i);
     if(motion)report.push([i,frameTimes[i],"motion","",motion.x,motion.y,motion.width,motion.height,"","",motion.id].join(","));
