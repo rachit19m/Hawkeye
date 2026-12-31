@@ -1,3 +1,4 @@
+import { distantModel } from "./distantModel";
 import { numberTracks } from "./trackIds";
 import { silhouettes, paths, inspectTiles, supportedRuns } from "./distant";
 import { background, foreground, gray, motionGaps, trace, type Center, type MotionEstimate } from "./motion";
@@ -78,7 +79,11 @@ export async function webAnalysis({video,settings,signal,onStage,onProgress}:Ana
   canvas.width=canvas.height=640;
   const ctx=canvas.getContext("2d",{willReadFrequently:true})!;
   const tracks:Track[]=[], rows:{id:string;point:Box}[][]=[];
-  const session=await ort.InferenceSession.create("/hawkeye.onnx",{executionProviders:["wasm"]});
+  const response=await fetch("/hawkeye.onnx",{signal});
+  if(!response.ok)throw Error("Cannot load the drone model. Please retry.");
+  const checkpoint=new Uint8Array(await response.arrayBuffer());
+  let session=await ort.InferenceSession.create(checkpoint,{executionProviders:["wasm"]});
+  let usedDistantModel=false;
   const compact=document.createElement("canvas");
   compact.width=compact.height=640;
   const small=compact.getContext("2d",{willReadFrequently:true})!;
@@ -191,6 +196,22 @@ export async function webAnalysis({video,settings,signal,onStage,onProgress}:Ana
           frameTimes[path.at(-1)!.frame]-frameTimes[path[0].frame]>=1.5);
         if(!segments.length)continue;
         onStage?.("loading");
+        // Only the final contrast pass uses the specialized classifier.
+        // Keep the original session available if the checkpoint changes.
+        if(faint) {
+          try {
+            const tuned=await distantModel(checkpoint);
+            if(tuned) {
+              const original=session;
+              session=await ort.InferenceSession.create(tuned,{executionProviders:["wasm"]});
+              usedDistantModel=true;
+              await original.release();
+            }
+          } catch(error) {
+            console.warn("Distant drone model unavailable",error);
+          }
+          signal?.throwIfAborted();
+        }
         const hits=await inspectTiles(sink,small,segments,dx,dy,settings.confidenceThreshold,predict,signal,faint);
         for(const run of segments.flatMap(segment=>supportedRuns(segment,hits,frameTimes,faint))){
           const id=String(tracks.length+recovered.length+1);
@@ -201,7 +222,7 @@ export async function webAnalysis({video,settings,signal,onStage,onProgress}:Ana
               const point={frame,x:(b.x-dx)/scale,y:(b.y-dy)/scale,width:b.width/scale,height:b.height/scale,confidence:b.confidence};
               detections.push(point);
               rows[frame].push({id,point});
-              audit[frame].push(faint?"contrast,1":"zoom,1");
+              audit[frame].push(usedDistantModel?"contrast-v1,1":faint?"contrast,1":"zoom,1");
             }else{
               estimates.set(frame,{frame,id,x:(c.x-dx)/scale,y:(c.y-dy)/scale,
                 width:(c.w+14)/scale,height:(c.h+10)/scale});
@@ -303,7 +324,7 @@ export async function webAnalysis({video,settings,signal,onStage,onProgress}:Ana
   const status=(count:number)=>count>=threshold?"TRACK PERSISTENT":"SHORT TRACK";
   const primary=confirmed[0]?.detections.length;
   return {id:timestamp,videoName:video.name,processedAt:timestamp,frameCount:rows.length,analysisOptions:settings,
-    frameTimes,motionEstimates:[...estimates.values()].map(p=>({...p,id:display(p.id)})),auditCsvUrl:URL.createObjectURL(new Blob([report.join("\n")],{type:"text/csv"})),
+    usedDistantModel,frameTimes,motionEstimates:[...estimates.values()].map(p=>({...p,id:display(p.id)})),auditCsvUrl:URL.createObjectURL(new Blob([report.join("\n")],{type:"text/csv"})),
     annotatedVideoUrl,movementCsvUrl:URL.createObjectURL(new Blob([csv.join("\n")],{type:"text/csv"})),
     reidLinks,tracks:confirmed.map(({id,detections})=>({id:segment(id),rawId:id,detections})),
     assessment:primary?{status:status(primary),persistent:primary>=threshold,detectedFrames:primary,thresholdFrames:threshold}:undefined,

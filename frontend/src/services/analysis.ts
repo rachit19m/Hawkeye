@@ -38,6 +38,7 @@ export type AnalysisEvent = {
 };
 
 export type AnalysisResult = {
+  usedDistantModel?: boolean;
   id: string;
   videoName: string;
   processedAt: string;
