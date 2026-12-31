@@ -336,7 +336,7 @@ function Overview({ openPage, video, status, result, runs }: { runs:Entry[];
         <Card>
           <CardHeader title="Processing pipeline"/>
           <div className="data-list">
-            <div><span>Detection model</span><strong>Custom YOLO11n</strong></div>
+            <div><span>Detection model</span><strong>{result?.usedDistantModel ? "YOLO11n + Distant v1" : "Custom YOLO11n"}</strong></div>
             <div><span>Object tracking</span><strong>{analysisBackend.isConfigured ? "BoT-SORT" : "Motion + Re-ID"}</strong></div>
             <div><span>Processing</span><strong>{analysisBackend.label}</strong></div>
             <div><span>Payload analysis</span><strong>Controlled comparison</strong></div>
@@ -484,7 +484,7 @@ function VideoAnalysis({ marks, saveMarks, progress, video, status, result, sett
             {result.auditCsvUrl && <><a href={result.auditCsvUrl.startsWith("blob:")?result.auditCsvUrl:result.auditCsvUrl+"?download=true"} download="hawkeye-frame-audit.csv">Download frame audit CSV</a>
 </>}
           </div>}{track && lastDetection ? <><div className="detection-score"><meter max={1} value={meanConfidence??0} aria-label="Mean detection confidence"/><div><span>MEAN CONFIDENCE</span><strong>{((meanConfidence ?? 0) * 100).toFixed(1)}%</strong></div></div><div className="data-list"><div><span>Last centre coordinate</span><strong>{lastDetection.x.toFixed(0)} × {lastDetection.y.toFixed(0)} px</strong></div><div><span>Frame range</span><strong>{track.detections[0]?.frame ?? "—"}–{lastDetection.frame}</strong></div><div><span>Detection count</span><strong>{track.detections.length}</strong></div><div><span>Track ID</span><strong>{result?.reidLinks?.[track.id]??track.id}</strong></div></div></> : <div className="compact-empty"><Icon name="target" size={22}/><strong>{result?"No AI detections":"No detection result"}</strong><span>{result?"No track passed the confidence and consistency checks. A drone may still be visible.":"Results appear only after Hawkeye processes a video."}</span></div>}</Card>
-        <Card><CardHeader title="Analysis configuration" eyebrow="PIPELINE"/><div className="data-list"><div><span>Detection model</span><strong>Custom YOLO11n</strong></div><div><span>Tracking method</span><strong>{analysisBackend.isConfigured ? "BoT-SORT" : "Motion + Re-ID"}</strong></div><div><span>Confidence threshold</span><strong>{(result?.analysisOptions ?? settings).confidenceThreshold.toFixed(2)}</strong></div><div><span>Persistence threshold</span><strong>{(result?.analysisOptions ?? settings).persistenceFrames} frames</strong></div></div></Card>
+        <Card><CardHeader title="Analysis configuration" eyebrow="PIPELINE"/><div className="data-list"><div><span>Detection model</span><strong>{result?.usedDistantModel ? "YOLO11n + Distant v1" : "Custom YOLO11n"}</strong></div><div><span>Tracking method</span><strong>{analysisBackend.isConfigured ? "BoT-SORT" : "Motion + Re-ID"}</strong></div><div><span>Confidence threshold</span><strong>{(result?.analysisOptions ?? settings).confidenceThreshold.toFixed(2)}</strong></div><div><span>Persistence threshold</span><strong>{(result?.analysisOptions ?? settings).persistenceFrames} frames</strong></div></div></Card>
       </div>
     </div>
     {!!Object.keys(result?.reidLinks??{}).length && result?.reidLinks && <div className="notice">Automatic Re-ID · {Object.keys(result.reidLinks).length} estimated links. Review in Tracking &amp; Trajectory. Track statistics use raw IDs.</div>}
