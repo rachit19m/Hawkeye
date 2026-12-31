@@ -3,7 +3,9 @@ import type { VideoSampleSink } from "mediabunny"
 
 // Work in the 640-square detector canvas. Compare a dark center with
 // the surrounding green channel to reject textured patches and long edges.
-export function silhouettes(image: Uint8ClampedArray, dx: number, dy: number) {
+export function silhouettes(image: Uint8ClampedArray, dx: number, dy: number, faint = false) {
+  const contrast = faint ? 18 : 24
+  const minArea = faint ? 6 : 8
   const values = new Uint8Array(640 * 640)
   for (let i = 0; i < values.length; i++) values[i] = image[i * 4 + 1]
   const result: { x: number; y: number; w: number; h: number; n: number }[] = []
@@ -42,7 +44,7 @@ export function silhouettes(image: Uint8ClampedArray, dx: number, dy: number) {
         y1 = -10
       for (let v = -9; v <= 9; v++)
         for (let u = -9; u <= 9; u++) {
-          if (values[i + 640 * v + u] + 24 >= low) continue
+          if (values[i + 640 * v + u] + contrast >= low) continue
           n++
           sx += u
           sy += v
@@ -54,7 +56,7 @@ export function silhouettes(image: Uint8ClampedArray, dx: number, dy: number) {
       const w = x1 - x0 + 1,
         h = y1 - y0 + 1
       if (
-        n < 8 ||
+        n < minArea ||
         n > 70 ||
         w < 4 ||
         h < 3 ||
@@ -108,7 +110,29 @@ export function paths(spots: (Spot | undefined)[], times: number[]) {
   return accepted
 }
 
-// Two views per frame, eight frames per inference. Map each detection
+// The green channel is also used for silhouette measurements. Estimate the
+// local sky level outside the target, then stretch the contrast of each tile
+// independently. Only the detector input changes, never the displayed video.
+export function enhanceTiles(pixels: Uint8ClampedArray, count: number) {
+  const stride = 640 * 4
+  const r = 16
+  for (let tile = 0; tile < count; tile++) {
+    const x = (tile % 4) * 160 + 80
+    const y = Math.floor(tile / 4) * 160 + 80
+    const center = y * stride + x * 4 + 1
+    const background = (pixels[center - r * 4] + pixels[center + r * 4] +
+      pixels[center - r * stride] + pixels[center + r * stride]) / 4
+    for (let v = -80; v < 80; v++) {
+      const start = center + v * stride - 80 * 4
+      for (let i = start; i < start + 160 * 4; i += 4) {
+        const value = (pixels[i] - background) * 4.5 + 192
+        pixels[i - 1] = pixels[i] = pixels[i + 1] = value
+      }
+    }
+  }
+}
+
+// Pack sixteen views per inference. Map each detection
 // back through its own tile and require agreement with the measured center.
 export async function inspectTiles(
   sink: VideoSampleSink,
@@ -121,14 +145,17 @@ export async function inspectTiles(
     image: Uint8ClampedArray,
   ) => Promise<{ raw: Float32Array; count: number }>,
   signal?: AbortSignal,
+  faint = false,
 ) {
   const hits = new Map<number, Box>()
   const candidates = paths.flat()
   if (!candidates.length) return hits
-  const zoom = [1.4, 2]
+  const zoom = faint ? [1.15, 1.45, 1.75, 2.1] : [1.4, 2]
   let batch: Sample[] = []
   async function flush() {
-    const { raw, count } = await predict(ctx.getImageData(0, 0, 640, 640).data)
+    const pixels = ctx.getImageData(0, 0, 640, 640).data
+    if (faint) enhanceTiles(pixels, batch.length * zoom.length)
+    const { raw, count } = await predict(pixels)
     for (let i = 0; i < count; i++) {
       const confidence = raw[4 * count + i]
       if (confidence < threshold) continue
@@ -137,9 +164,9 @@ export async function inspectTiles(
         col = Math.floor(u / 160),
         row = Math.floor(v / 160)
       const tile = col + 4 * row,
-        c = batch[Math.floor(tile / 2)]
+        c = batch[Math.floor(tile / zoom.length)]
       if (!c || col < 0 || col > 3 || row < 0 || row > 3) continue
-      const z = zoom[tile % 2],
+      const z = zoom[tile % zoom.length],
         x = (u - col * 160 - 80) / z,
         y = (v - row * 160 - 80) / z
       const width = raw[2 * count + i] / z,
@@ -177,7 +204,7 @@ export async function inspectTiles(
         ctx.fillRect(0, 0, 640, 640)
       }
       for (const [k, z] of zoom.entries()) {
-        const tile = 2 * batch.length + k
+        const tile = zoom.length * batch.length + k
         const u = (tile % 4) * 160 + 80,
           v = Math.floor(tile / 4) * 160 + 80
         ctx.save()
@@ -198,7 +225,7 @@ export async function inspectTiles(
     } finally {
       sample.close()
     }
-    if (batch.length === 8) await flush()
+    if (batch.length * zoom.length === 16) await flush()
   }
   if (batch.length) await flush()
   return hits
@@ -210,7 +237,35 @@ export function supportedRuns(
   path: Sample[],
   hits: Map<number, Box>,
   times: number[],
+  faint = false,
 ) {
+  // The wider time window is only for a continuously observed faint shape.
+  // Reject a size change or a center more than two canvas pixels away
+  // from its time-weighted neighbors. Never fill missing silhouette frames.
+  function continuous(start: number, end: number) {
+    if (!faint) return false
+    const offset = path[0].frame
+    let min = Infinity, max = 0
+    for (let i = start; i <= end; i++) {
+      const p = path[i - offset]
+      if (!p || p.frame !== i) return false
+      min = Math.min(min, p.n)
+      max = Math.max(max, p.n)
+      if (max > 3 * min) return false
+      if (i === start || i === end) continue
+      const a = path[i - offset - 1], b = path[i - offset + 1]
+      if (!b) return false
+      const t = (times[i] - times[i-1]) / (times[i+1] - times[i-1])
+      if (Math.hypot(p.x - a.x - t * (b.x - a.x), p.y - a.y - t * (b.y - a.y)) > 2)
+        return false
+    }
+    return true
+  }
+  function within(start: number, end: number, edge = false) {
+    const seconds = times[end] - times[start]
+    return seconds <= (edge ? 0.2 : 2) ||
+      (seconds <= (edge ? 0.5 : 3) && continuous(start, end))
+  }
   const groups: Sample[][] = []
   let anchors: Sample[] = []
   function finish() {
@@ -224,8 +279,8 @@ export function supportedRuns(
         let left = first - path[0].frame,
           right = last - path[0].frame
         // Only extend at the very edge of a continuous sequence.
-        if (times[first] - times[path[0].frame] <= 0.2) left = 0
-        if (times[path.at(-1)!.frame] - times[last] <= 0.2)
+        if (within(path[0].frame, first, true)) left = 0
+        if (within(last, path.at(-1)!.frame, true))
           right = path.length - 1
         groups.push(path.slice(left, right + 1))
       }
@@ -234,7 +289,7 @@ export function supportedRuns(
   }
   for (const c of path) {
     if (!hits.has(c.frame)) continue
-    if (anchors.length && times[c.frame] - times[anchors.at(-1)!.frame] > 2)
+    if (anchors.length && !within(anchors.at(-1)!.frame, c.frame))
       finish()
     anchors.push(c)
   }

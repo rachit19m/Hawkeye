@@ -170,11 +170,29 @@ export async function webAnalysis({video,settings,signal,onStage,onProgress}:Ana
     }
     // A separate pass for tiny subjects. Never replace an existing track.
     if(rows.length&&!tracks.some(t=>t.evidence.confirmed(rows.length))){
-      const segments=paths(spots,frameTimes);
-      if(segments.length)onStage?.("loading");
-      const hits=await inspectTiles(sink,small,segments,dx,dy,settings.confidenceThreshold,predict,signal);
-      for(const segment of segments){
-        for(const run of supportedRuns(segment,hits,frameTimes)){
+      // Leave successful tracks untouched. Retry faint, sustained motion
+      // only if the ordinary zoom pass could not confirm any track.
+      for(const faint of [false,true]){
+        if(recovered.length)break;
+        let candidates=spots;
+        if(faint){
+          candidates=[];
+          for await(const sample of sink.samples()){
+            try{
+              signal?.throwIfAborted();
+              ctx.fillStyle="#727272";ctx.fillRect(0,0,640,640);
+              sample.draw(ctx,dx,dy,w*scale,h*scale);
+              const found=silhouettes(ctx.getImageData(0,0,640,640).data,dx,dy,true);
+              candidates.push(found.length===1?found[0]:undefined);
+            }finally{sample.close()}
+          }
+        }
+        const segments=paths(candidates,frameTimes).filter(path=>!faint||
+          frameTimes[path.at(-1)!.frame]-frameTimes[path[0].frame]>=1.5);
+        if(!segments.length)continue;
+        onStage?.("loading");
+        const hits=await inspectTiles(sink,small,segments,dx,dy,settings.confidenceThreshold,predict,signal,faint);
+        for(const run of segments.flatMap(segment=>supportedRuns(segment,hits,frameTimes,faint))){
           const id=String(tracks.length+recovered.length+1);
           const detections:Box[]=[];
           for(const c of run){
@@ -183,7 +201,7 @@ export async function webAnalysis({video,settings,signal,onStage,onProgress}:Ana
               const point={frame,x:(b.x-dx)/scale,y:(b.y-dy)/scale,width:b.width/scale,height:b.height/scale,confidence:b.confidence};
               detections.push(point);
               rows[frame].push({id,point});
-              audit[frame].push("zoom,1");
+              audit[frame].push(faint?"contrast,1":"zoom,1");
             }else{
               estimates.set(frame,{frame,id,x:(c.x-dx)/scale,y:(c.y-dy)/scale,
                 width:(c.w+14)/scale,height:(c.h+10)/scale});

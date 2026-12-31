@@ -4,6 +4,7 @@ import {
   paths,
   supportedRuns,
   inspectTiles,
+  enhanceTiles,
 } from "../src/services/distant"
 import type { VideoSampleSink } from "mediabunny"
 
@@ -105,4 +106,42 @@ test("magnified views map back to the right source frame and honor threshold", a
     height: 15,
   })
   expect(boxes.get(2)).toMatchObject({ frame: 2, x: 132, y: 200 })
+})
+
+test("faint scan keeps a small outline only when surrounded by quiet pixels", () => {
+  const image = new Uint8ClampedArray(640 * 640 * 4).fill(200)
+  for (let i = 0; i < 4; i++) image[(300 * 640 + 270 + i) * 4 + 1] = 120
+  for (const y of [299, 301]) image[(y * 640 + 271) * 4 + 1] = 178
+  expect(silhouettes(image, 0, 140)).toEqual([])
+  expect(silhouettes(image, 0, 140, true)).toMatchObject([{ w: 4, h: 3, n: 6 }])
+  for (let y = 200; y < 400; y++) image[(y * 640 + 273) * 4 + 1] = 30
+  expect(silhouettes(image, 0, 140, true)).toEqual([])
+})
+
+test("contrast is local to each populated tile and preserves alpha", () => {
+  const image = new Uint8ClampedArray(640 * 640 * 4).fill(200)
+  const center = (80 * 640 + 80) * 4
+  image[center + 1] = 180
+  for (let y = 0; y < 160; y++) {
+    image.fill(125, (y * 640 + 160) * 4, (y * 640 + 320) * 4)
+  }
+  enhanceTiles(image, 2)
+  expect([...image.slice(center, center + 4)]).toEqual([102, 102, 102, 200])
+  expect(image[center + 4]).toBe(192)
+  expect(image[center + 160 * 4]).toBe(192)
+  expect(image[center + 320 * 4]).toBe(200)
+})
+
+test("a longer estimate requires continuous smooth motion and model support", () => {
+  const path = paths(points, times)[0]
+  const anchors = hits([0, 3, 6, 9, 12, 15, 76, 80, 85, 90, 95, 100, 110])
+  expect(supportedRuns(path, anchors, times)).toHaveLength(2)
+  const smooth = supportedRuns(path, anchors, times, true)
+  expect(smooth).toHaveLength(1)
+  expect(smooth[0]).toHaveLength(120)
+  expect(supportedRuns(path, new Map(), times, true)).toEqual([])
+  const bent = path.map(p => p.frame === 40 ? { ...p, y: p.y + 6 } : p)
+  expect(supportedRuns(bent, anchors, times, true)).toHaveLength(2)
+  const longLoss = hits([0, 3, 6, 9, 12, 15, 95, 99, 103, 108, 115])
+  expect(supportedRuns(path, longLoss, times, true)).toHaveLength(2)
 })
