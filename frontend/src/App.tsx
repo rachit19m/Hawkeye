@@ -129,14 +129,10 @@ const shortLabels: Partial<Record<Page, string>> = {
   "Payload Assessment": "Payload",
 };
 
-function Header({page, navigate, theme, setTheme, results}: {
-  results?:()=>void;
-  page: Page; navigate: (page: Page) => void; theme: Theme; setTheme: (theme: Theme) => void;
-}) {
+function WorkspaceNav({page, navigate}: {page: Page; navigate: (page: Page) => void}) {
   const bar = useRef<HTMLElement>(null);
   const line = useRef<HTMLSpanElement>(null);
   const initial = useRef(true);
-  const switchLabel = theme === "dark" ? "Switch to light mode" : "Switch to dark mode";
   useLayoutEffect(() => {
     const nav = bar.current!;
     const indicator = line.current!;
@@ -161,12 +157,7 @@ function Header({page, navigate, theme, setTheme, results}: {
     return () => { observer.disconnect(); gsap.killTweensOf(indicator) };
   },[page]);
 
-  return <header className="workspace-header">
-    <div className="wrap header-row">
-      <button className="brand" onClick={()=>navigate("Overview")} aria-label="Hawkeye home">
-        <img src="/favicon.svg" width="42" height="35" alt=""/>Hawkeye
-      </button>
-      <nav ref={bar} aria-label="Workspace navigation">
+  return <nav ref={bar} aria-label="Workspace navigation">
         {nav.map(item =>
           <button key={item.name} className="nav-item" aria-label={item.name==="Event Logs"?"History & Event Logs":item.name}
             aria-current={page === item.name ? "page" : undefined}
@@ -176,8 +167,26 @@ function Header({page, navigate, theme, setTheme, results}: {
           </button>
         )}
         <span ref={line} className="active-line" aria-hidden="true"/>
-      </nav>
-      <div className="header-actions"><button className="theme-toggle" onClick={()=>setTheme(theme === "dark" ? "light" : "dark")}
+      </nav>;
+}
+
+function Header({page, navigate, theme, setTheme, results}: {
+  results?:()=>void;
+  page: Page; navigate: (page: Page) => void; theme: Theme; setTheme: (theme: Theme) => void;
+}) {
+  const switchLabel = theme === "dark" ? "Switch to light mode" : "Switch to dark mode";
+  const hasCarousel = page === "Video Analysis" && !!results;
+  return <header className={hasCarousel ? "workspace-header results-header" : "workspace-header"}>
+    <div className="wrap header-row">
+      <button className="brand" onClick={()=>navigate("Overview")} aria-label="Hawkeye home">
+        <img src="/favicon.svg" width="42" height="35" alt=""/>Hawkeye
+      </button>
+      {!hasCarousel && <WorkspaceNav page={page} navigate={navigate}/>}
+      <div className="header-actions">
+        {hasCarousel && <button className="theme-toggle" onClick={()=>navigate("Settings")} aria-label="Settings" title="Settings">
+          <Icon name="settings" size={19}/>
+        </button>}
+        <button className="theme-toggle" onClick={()=>setTheme(theme === "dark" ? "light" : "dark")}
         aria-label={switchLabel} title={switchLabel}><Icon name={theme === "dark" ? "sun" : "moon"} size={19}/></button>
         <button className="ink-pill header-cta" onClick={results ?? (()=>navigate(page==="Video Analysis" ? "Event Logs" : "Video Analysis"))}>{page==="Video Analysis" ? results ? "Jump to video" : "View history" : results ? "View results" : "Open workspace"} <span aria-hidden="true"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M4 16 16 4M4 4h12v12"/></svg></span></button>
       </div>

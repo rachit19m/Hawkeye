@@ -81,7 +81,8 @@ test("shows the selected track's assessment and its run settings", async ({ page
   await page.getByLabel("Summarize raw track").selectOption("1");
   await expect(page.getByText("TRACK PERSISTENT",{exact:true})).toBeVisible();
   await expect(page.getByText("The track was detected in 5 frames against a threshold of 4.")).toBeVisible();
-  await page.getByRole("button", { name: /Payload Assessment/ }).click();
+  await page.getByRole("button", { name: "Next section" }).click();
+  await page.getByRole("button", { name: "Open Payload review" }).click();
   await expect(page.getByText("Parcel comparison")).toBeVisible();
   await expect(page.getByLabel("Parcel source")).toHaveAttribute("src", /^blob:/);
   await expect(page.getByText("SHORT TRACK", { exact: true })).toBeVisible();

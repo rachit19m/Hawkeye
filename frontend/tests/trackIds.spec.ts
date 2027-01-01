@@ -44,6 +44,6 @@ test("sidebar, trajectory and audit distinguish visible ID 1 from raw ID 6", asy
   await expect(page.getByText("Frame 0 · ID 1")).toBeVisible()
   await page.getByLabel("Summarize raw track").selectOption("2")
   await expect(page.getByText(/FULL CLIP · ID 1 \(estimated, raw 9\)/)).toBeVisible()
-  await click("Tracking & Trajectory")
+  await click("Open Flight paths")
   await expect(page.getByText(/REVIEW ID 1 · RAW TRACKS 6, 9/)).toBeVisible()
 })

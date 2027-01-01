@@ -801,3 +801,13 @@ th {font:500 11px var(--mono);color:var(--muted);background:var(--surface-2);pos
 .editorial .scanning {position:relative;overflow:hidden;border-radius:10px}
 .scanning::after {content:"";position:absolute;inset:0;pointer-events:none;opacity:.7;background:linear-gradient(180deg,transparent 20%,#fffcdf33 49.5%,#fffdf3 50%,transparent 50.3%);animation:scan-clip 3.2s ease-in-out infinite}
 @keyframes scan-clip {0%{transform:translateY(-50%);opacity:0}15%,85%{opacity:.75}100%{transform:translateY(50%);opacity:0}}
+
+@media(max-width:1020px) {
+  .editorial .results-header .header-row {min-height:68px;padding-top:0;flex-wrap:nowrap}
+}
+@media(max-width:380px) {
+  .results-header .brand {font-size:18px;gap:5px}
+  .results-header .brand img {width:25px}
+  .results-header .header-actions {gap:0}
+  .results-header .header-cta {padding-inline:9px}
+}

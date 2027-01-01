@@ -20,7 +20,7 @@ for (const auto of [true,false]) test("review preserves raw IDs and gaps, automa
   const loaded = page.waitForResponse("**/return.csv");
   await click("Start analysis");
   await loaded;
-  await click("Tracking & Trajectory");
+  await click("Open Flight paths");
   if (auto) {
     await expect(page.getByText(/Automatic Re-ID · Estimated/)).toBeVisible();
     await expect(page.getByText(/RAW TRACKS 1, 3/)).toBeVisible();

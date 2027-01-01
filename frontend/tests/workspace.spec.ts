@@ -32,7 +32,8 @@ test("drop a recording, compare two runs and download a report",async({page})=>{
   await page.locator('input[type="file"]').setInputFiles({name:"two.mp4",mimeType:"video/mp4",buffer:Buffer.from("fixture")})
   await click("Start analysis")
   await page.getByText("Processed",{exact:true}).waitFor()
-  await click("History & Event Logs")
+  await click("Previous section");
+  await click("Open History & logs")
   await page.getByRole("checkbox",{name:"Compare"}).first().check()
   await page.getByRole("checkbox",{name:"Compare"}).last().check()
   await expect(page.locator(".compare")).toContainText("Motion only")
