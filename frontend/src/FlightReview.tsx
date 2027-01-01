@@ -1,3 +1,4 @@
+import type { reviewGroups } from "./returnReview"
 import {
   useEffect,
   useId,
@@ -11,7 +12,7 @@ import type {
   TrackResult,
   DetectionPoint,
 } from "./services/analysis"
-import { frameAt } from "./Review"
+import PathReview, { frameAt } from "./Review"
 import ManualReview, { type ReviewProps } from "./ManualReview"
 import { report } from "./report"
 import "./flight-review.css"
@@ -118,8 +119,11 @@ function ConfidencePlot({
     const byFrame = new Map(points.map((p) => [p.frame, p]))
     const segments: string[][] = []
     let previous = -2
+    let previousRaw:unknown
     for (const [i, p] of byFrame) {
-      if (i !== previous + 1) segments.push([])
+      const raw = "rawId" in p ? p.rawId : undefined
+      if (i !== previous + 1 || raw !== previousRaw) segments.push([])
+      previousRaw = raw
       segments
         .at(-1)!
         .push(
@@ -401,11 +405,17 @@ export default function FlightReview({
   saveMarks,
   back,
   configuration,
+  paths,
 }: ReviewProps & {
   result: AnalysisResult
   source?: string
   back: () => void
-  configuration: React.ReactNode
+  configuration?: React.ReactNode
+  paths?: {
+    groups: ReturnType<typeof reviewGroups>
+    selected: string
+    select: (id: string) => void
+  }
 }) {
   const { tracks, frameCount, frameTimes, fps, annotatedVideoUrl } = result
   const timed =
@@ -443,7 +453,11 @@ export default function FlightReview({
   const [seconds, setSeconds] = useState(0)
   const [[w, h], setSize] = useState([0, 0])
   const [overlays, setOverlays] = useState(true)
-  const [choice, select] = useState("")
+  const [selection, setSelection] = useState("")
+  const choice = paths?.selected ?? selection
+  const select = paths?.select ?? setSelection
+  const [confidence, showConfidence] = useState(false)
+  const [replaying, replay] = useState(false)
   const display = (t: TrackResult) => String(result.reidLinks?.[t.id] ?? t.id)
   const label = (t: TrackResult) =>
     "ID " +
@@ -473,7 +487,7 @@ export default function FlightReview({
       : e.trackId === "Track " + track?.id,
   )
   const assessment =
-    track === tracks[0] && result.assessment
+    paths ? undefined : track === tracks[0] && result.assessment
       ? result.assessment
       : event
         ? {
@@ -493,7 +507,9 @@ export default function FlightReview({
     if (!v?.requestVideoFrameCallback) return
     let token: number
     const tick: VideoFrameRequestCallback = (_, meta) => {
-      update(meta.mediaTime)
+      // A queued presentation callback can arrive after a paused seek.
+      // Let seeked own the requested frame until playback resumes.
+      if (!v.paused && !v.seeking) update(meta.mediaTime)
       token = v.requestVideoFrameCallback(tick)
     }
     token = v.requestVideoFrameCallback(tick)
@@ -501,6 +517,11 @@ export default function FlightReview({
   }, [result, src, failed])
   function seek(i: number) {
     const v = video.current
+    if(paths && (!v || !timed)) {
+      replay(false)
+      setFrame(i)
+      return
+    }
     if (!v || !timed || v.readyState < 1) return
     v.pause()
     const time = frameTimes?.[i] ?? i / fps!
@@ -531,6 +552,14 @@ export default function FlightReview({
   if (estimate) visible.push("ID " + estimate.id + " · motion estimate")
   const live = timed && !annotated && canOverlay
   const media = !!src && !failed
+  const standalone = !!paths && (!media || !timed)
+  useEffect(() => {
+    if (!standalone || !replaying) return
+    const token = setInterval(() => setFrame(f => (f + 1) % Math.max(1,frameCount)),50)
+    return () => clearInterval(token)
+  }, [standalone, replaying, frameCount])
+  const pathPlot = paths && <PathReview result={result} groups={paths.groups} selected={choice} onSelect={select} frame={frame}/>
+  const rawIds = paths?.groups.find(g => g.id===choice)?.parts.map(t => t.rawId ?? t.id)
   return (
     <section className="flight-room">
       <button
@@ -544,7 +573,7 @@ export default function FlightReview({
       </button>
       <div className="review-heading">
         <h1>
-          Flight <em>review</em>
+          Flight <em>{paths?"paths":"review"}</em>
         </h1>
         <span className="complete-tag">
           <i />
@@ -553,7 +582,7 @@ export default function FlightReview({
       </div>
       <div className="review-grid">
         <div className="review-main">
-          {!src ? (
+          {!src && paths ? <p>Results only · the video was not saved with this analysis.</p> : !src ? (
             <div className="analysis-empty">
               <strong>Results only</strong>The video was not saved with this
               analysis.
@@ -744,6 +773,14 @@ export default function FlightReview({
               </div>
             </div>
           )}
+          {standalone && <>
+            {media && <p>Frame timing is unavailable. Replay the path separately.</p>}
+            {pathPlot}
+            <div className="scrubber">
+              <button className="button secondary" onClick={()=>replay(!replaying)}>{replaying?"Pause path":"Replay path"}</button>
+              <input aria-label="Path frame" type="range" min={0} max={Math.max(0,frameCount-1)} value={frame} onChange={e=>seek(+e.target.value)}/>
+            </div>
+          </>}
           {media && timed && (
             <Scrubber
               result={result}
@@ -812,13 +849,17 @@ export default function FlightReview({
                   <strong className="review-score">
                     {percent(stats.mean)}
                   </strong>
-                  <ConfidencePlot
+                  {paths && !standalone && <div className="plot-tabs" role="group" aria-label="Track visualization">
+                    <button aria-pressed={!confidence} onClick={()=>showConfidence(false)}>Flight path</button>
+                    <button aria-pressed={confidence} onClick={()=>showConfidence(true)}>Confidence</button>
+                  </div>}
+                  {paths && !standalone && !confidence ? pathPlot : <ConfidencePlot
                     key={track.id}
                     points={points}
                     count={frameCount}
                     frame={frame}
-                    seek={media && timed ? seek : undefined}
-                  />
+                    seek={standalone || (media && timed) ? seek : undefined}
+                  />}
                   <div className="review-stats">
                     <div>
                       <strong>{stats.count}</strong>Detected frames
@@ -834,6 +875,7 @@ export default function FlightReview({
               ) : (
                 <p>Frame measurements are unavailable for this track.</p>
               )}
+              {paths && rawIds && rawIds.length>1 && <p className="segment-note">Linked segments · raw IDs {rawIds.join(", ")}. Review the link below.</p>}
               <details className="review-details">
                 <summary>Track details</summary>
                 {stats && points && (
@@ -852,8 +894,8 @@ export default function FlightReview({
                       </strong>
                     </div>
                     <div>
-                      <span>Raw track</span>
-                      <strong>{track.rawId ?? track.id}</strong>
+                      <span>Raw track IDs</span>
+                      <strong>{rawIds?.join(", ") ?? track.rawId ?? track.id}</strong>
                     </div>
                   </div>
                 )}
@@ -893,10 +935,10 @@ export default function FlightReview({
               </p>
             </div>
           )}
-          <details className="review-details">
+          {configuration && <details className="review-details">
             <summary>Analysis configuration</summary>
             {configuration}
-          </details>
+          </details>}
         </aside>
       </div>
       {media && !annotated && (

@@ -1,5 +1,4 @@
 import FlightReview, { ExportMenu } from "./FlightReview";
-import PathReview from "./Review";
 import Blueprint from "./Blueprint";
 import ManualReview, {type ReviewProps} from "./ManualReview";
 import { Account, History, useHistory, localOnly, type Entry } from "./history";
@@ -176,7 +175,7 @@ function Header({page, navigate, theme, setTheme, results, review}: {
   page: Page; navigate: (page: Page) => void; theme: Theme; setTheme: (theme: Theme) => void;
 }) {
   const switchLabel = theme === "dark" ? "Switch to light mode" : "Switch to dark mode";
-  const hasCarousel = page === "Video Analysis" && !!results;
+  const compactHeader = !!review;
   const [inspecting,setInspecting]=useState(false);
   useLayoutEffect(()=>{
     if(!review){setInspecting(false);return}
@@ -187,19 +186,19 @@ function Header({page, navigate, theme, setTheme, results, review}: {
     window.addEventListener("resize",sync);
     return ()=>{window.removeEventListener("scroll",sync);window.removeEventListener("resize",sync)};
   },[review]);
-  return <header className={hasCarousel ? "workspace-header results-header" : "workspace-header"}>
+  return <header className={compactHeader ? "workspace-header results-header" : "workspace-header"}>
     <div className="wrap header-row">
       <button className="brand" onClick={()=>navigate("Overview")} aria-label="Hawkeye home">
         <img src="/favicon.svg" width="42" height="35" alt=""/>Hawkeye
       </button>
-      {!hasCarousel && <WorkspaceNav page={page} navigate={navigate}/>}
+      {!compactHeader && <WorkspaceNav page={page} navigate={navigate}/>}
       <div className="header-actions">
-        {hasCarousel && <button className="theme-toggle" onClick={()=>navigate("Settings")} aria-label="Settings" title="Settings">
+        {compactHeader && <button className="theme-toggle" onClick={()=>navigate("Settings")} aria-label="Settings" title="Settings">
           <Icon name="settings" size={19}/>
         </button>}
         <button className="theme-toggle" onClick={()=>setTheme(theme === "dark" ? "light" : "dark")}
         aria-label={switchLabel} title={switchLabel}><Icon name={theme === "dark" ? "sun" : "moon"} size={19}/></button>
-        {review&&inspecting?<ExportMenu result={review}/>:<button className="ink-pill header-cta" onClick={results ?? (()=>navigate(page==="Video Analysis" ? "Event Logs" : "Video Analysis"))}>{page==="Video Analysis" ? results ? "Jump to video" : "View history" : results ? "View results" : "Open workspace"} <span aria-hidden="true"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M4 16 16 4M4 4h12v12"/></svg></span></button>}
+        {review&&(inspecting||page==="Tracking & Trajectory")?<ExportMenu result={review}/>:<button className="ink-pill header-cta" onClick={results ?? (()=>navigate(page==="Video Analysis" ? "Event Logs" : "Video Analysis"))}>{page==="Video Analysis" ? results ? "Jump to video" : "View history" : results ? "View results" : "Open workspace"} <span aria-hidden="true"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M4 16 16 4M4 4h12v12"/></svg></span></button>}
       </div>
     </div>
   </header>;
@@ -460,6 +459,13 @@ function Trajectory({ result, links, setLinks, src, openVideo }: {
   const [highlightFrame, setHighlightFrame] = useState<number | null>(null);
   const [candidate, setCandidate] = useState("");
   const groups = useMemo(() => reviewGroups(result?.tracks ?? [], links), [result, links]);
+  // Use reviewed IDs for the player, path and statistics together. Original exports
+  // stay unchanged, and estimates only apply to the original automatic groups.
+  const reviewed = useMemo(() => {
+    if (!result) return null;
+    const automatic = groups.every(g => g.parts.every(p => String(result.reidLinks?.[p.id] ?? p.id) === g.id));
+    return {...result, tracks:groups, reidLinks:undefined, motionEstimates:automatic ? result.motionEstimates : undefined};
+  }, [groups, result]);
   const track = groups.find(item => item.id === selectedTrackId) ?? groups[0];
   const points = track?.detections ?? [];
   const returns = track ? possibleReturns(track, groups) : [];
@@ -473,7 +479,7 @@ function Trajectory({ result, links, setLinks, src, openVideo }: {
   const averageMovement = movements.length ? movements.reduce((sum,item) => sum + item.distance, 0) / movements.length : null;
   const medianMovement = sortedMovement.length ? sortedMovement[Math.floor(sortedMovement.length / 2)].distance : null;
   const maximumMovement = sortedMovement.at(-1)?.distance ?? null;
-  const meanConfidence = points.length ? points.reduce((sum,item) => sum + item.confidence, 0) / points.length : null;
+
   const largeMovements = [...movements].sort((a,b) => b.distance - a.distance).slice(0,3);
   const exportCsv = () => {
     if (!points.length) return;
@@ -485,10 +491,22 @@ function Trajectory({ result, links, setLinks, src, openVideo }: {
     link.click();
     URL.revokeObjectURL(url);
   };
-  if(!track) return <section className="card compact-empty"><strong>{result?"No tracks detected":"No analysis selected"}</strong>Analyze a video or open a saved run from History.<Button onClick={openVideo} icon="upload">Analyze video</Button></section>;
-  return <div className="content">
-    <div className="section-lead"><div><Badge tone="good">Analysis result</Badge><div className="section-title">Track {track.id}</div><p>Coordinate data from {result?.videoName}.</p></div><div className="trajectory-actions">{groups.length > 1 && <select value={track?.id} onChange={event => {setSelectedTrackId(event.target.value); setCandidate(""); setHighlightFrame(null)}} aria-label="Select track">{groups.map(item => <option key={item.id} value={item.id}>Track {item.id}</option>)}</select>}<div className="view-switch"><button className={view === "trajectory" ? "active" : ""} onClick={() => setView("trajectory")}>Trajectory</button><button className={view === "detections" ? "active" : ""} onClick={() => setView("detections")}>Frame detections</button></div></div></div>
-    {result && view==="trajectory" && <PathReview src={src} result={result} selected={track.id} groups={groups} onSelect={id=>{setSelectedTrackId(id);setCandidate("");setHighlightFrame(null)}}/>}
+  if(!track || !reviewed) return <section className="card compact-empty"><strong>{result?"No tracks detected":"No analysis selected"}</strong>Analyze a video or open a saved run from History.<Button onClick={openVideo} icon="upload">Analyze video</Button></section>;
+  function select(id:string) {
+    setSelectedTrackId(id);
+    setCandidate("");
+    setHighlightFrame(null);
+  }
+  return <div className="content path-workspace">
+    <FlightReview result={reviewed} source={src} marks={[]} back={openVideo} paths={{groups,selected:track.id,select}}/>
+    <div className="path-ledger">
+      <h2>Movement <em>details</em></h2>
+      <div className="view-switch">
+        <button className={view==="trajectory"?"active":""} onClick={()=>setView("trajectory")}>Trajectory</button>
+        <button className={view==="detections"?"active":""} onClick={()=>setView("detections")}>Frame detections</button>
+      </div>
+    </div>
+    <div className="path-context">ID {track.id} · {result?.videoName}</div>
     {track && points.length > 0 && <Card>
       <CardHeader title="Return review" eyebrow={`REVIEW ID ${track.id} · RAW TRACKS ${track.parts.map(p => p.rawId??p.id).join(", ")}`}/>
       {track.parts.some(part => String(result?.reidLinks?.[part.id]) === track.id) &&
@@ -514,7 +532,7 @@ function Trajectory({ result, links, setLinks, src, openVideo }: {
       }}>Separate linked tracks</Button>}
     </Card>}
     <div className="notice"><Icon name="info" size={16}/><span>All movement values are measured in <strong>image-space pixels</strong>. They do not represent real-world speed, altitude, GPS position, or physical distance.</span></div>
-    <div className="data-summary"><div><span>Detected frames</span><strong>{track ? points.length : "—"}</strong><small>{track ? `${points[0]?.frame ?? "—"}–${points.at(-1)?.frame ?? "—"}` : "—"}</small></div><div><span>Mean confidence</span><strong>{meanConfidence !== null ? `${(meanConfidence * 100).toFixed(1)}%` : "—"}</strong><small>{track ? "Calculated from detections" : "—"}</small></div><div><span>Average movement</span><strong>{averageMovement !== null ? `${averageMovement.toFixed(2)} px` : "—"}</strong><small>{track ? "Calculated per frame" : "—"}</small></div><div><span>Median movement</span><strong>{medianMovement !== null ? `${medianMovement.toFixed(2)} px` : "—"}</strong><small>{track ? "Calculated per frame" : "—"}</small></div><div><span>Maximum displacement</span><strong>{maximumMovement !== null ? `${maximumMovement.toFixed(2)} px` : "—"}</strong><small>{track ? "Calculated frame-to-frame" : "—"}</small></div></div>
+    <div className="data-summary"><div><span>Average movement</span><strong>{averageMovement !== null ? `${averageMovement.toFixed(2)} px` : "—"}</strong><small>{track ? "Calculated per frame" : "—"}</small></div><div><span>Median movement</span><strong>{medianMovement !== null ? `${medianMovement.toFixed(2)} px` : "—"}</strong><small>{track ? "Calculated per frame" : "—"}</small></div><div><span>Maximum displacement</span><strong>{maximumMovement !== null ? `${maximumMovement.toFixed(2)} px` : "—"}</strong><small>{track ? "Calculated frame-to-frame" : "—"}</small></div></div>
     {view === "trajectory" ? <>
       <Card><CardHeader title="Large movement review" eyebrow="CALCULATED DISPLACEMENTS" action={track ? <Badge tone="warn">{largeMovements.length} observations</Badge> : <Badge>Unavailable</Badge>}/>{track && largeMovements.length ? <div className="review-list">{largeMovements.map((movement,i)=><div key={`${movement.from}-${movement.to}`}><div className="event-index">{String(i+1).padStart(2,"0")}</div><div><strong>Frame {movement.from} → {movement.to}</strong><span>Calculated from centre coordinates</span></div><b>{movement.distance.toFixed(2)} px</b><Button variant="ghost" onClick={() => { setHighlightFrame(movement.to); setView("detections"); }}>Review frame <Icon name="chevron" size={14}/></Button></div>)}</div> : <div className="compact-empty"><Icon name="info" size={22}/><strong>No frame-level movement observations</strong><span>Connect a valid movement result to calculate and review displacement rows.</span></div>}</Card>
     </> : <Card><CardHeader title="Frame-by-frame detections" eyebrow={track ? `TRACK ${track.id}` : "NO RESULT LOADED"} action={<div className="table-actions"><Button variant="secondary" onClick={exportCsv} disabled={!points.length}>Download CSV</Button></div>}/>{track && points.length ? <div className="table-wrap"><table><thead><tr><th>FRAME</th><th>RAW ID</th><th>CENTRE X</th><th>CENTRE Y</th><th>BOX WIDTH</th><th>BOX HEIGHT</th><th>CONFIDENCE</th></tr></thead><tbody>{points.map(point => <tr key={point.frame} className={highlightFrame === point.frame ? "highlight-row" : ""}><td>{point.frame}</td><td>{point.rawId}</td><td>{point.x.toFixed(1)} px</td><td>{point.y.toFixed(1)} px</td><td>{point.width?.toFixed(1) ?? "—"}</td><td>{point.height?.toFixed(1) ?? "—"}</td><td><span className="confidence">{(point.confidence * 100).toFixed(1)}%</span></td></tr>)}</tbody></table></div> : <div className="analysis-empty"><Icon name="list" size={25}/><strong>No frame detections available</strong><span>Run an analysis that returns movement coordinates to populate this table.</span></div>}</Card>}
@@ -781,9 +799,10 @@ function Workspace({uid}:{uid:string}) {
   }
   const content = page === "Overview" ? <Overview runs={runs} openPage={navigate} video={selectedVideo} status={analysisStatus} result={analysisResult}/> : page === "Video Analysis" ? <VideoAnalysis back={showResults} marks={current?.marks??[]} saveMarks={current && selectedVideo ? marks=>update({...current,marks}):undefined} progress={progress} video={selectedVideo} status={analysisStatus} result={analysisResult} settings={settings} onSelectVideo={selectVideo} onReset={resetVideo} onRun={runAnalysis} stage={analysisStage} requestError={requestError} onDuration={duration => {
     if (Number.isFinite(duration)) setSelectedVideo(current => current && { ...current, duration });
-  }}/> : page === "Tracking & Trajectory" ? <Trajectory src={selectedVideo?.previewUrl??analysisResult?.annotatedVideoUrl} openVideo={()=>navigate("Video Analysis")} result={analysisResult} links={links} setLinks={value=>{setLinks(value);if(current)void update({...current,links:Array.from(value)})}}/> : page === "Payload Assessment" ? <><PayloadEvidence key={runId} file={selectedVideo?.file} result={analysisResult ?? undefined} saved={current?.payload} save={current ? payload=>update({...current,payload}):undefined}/><Parcel save={current ? measurements=>{void update({...current,measurements})}:undefined} src={selectedVideo?.previewUrl} choose={() => navigate("Video Analysis")}/>{analysisResult?.assessment && <TrackSummary result={analysisResult}/>}</> : page === "Event Logs" ? <History runs={runs} open={restore} remove={remove} update={update} events={<Logs records={records}/>}/> : page === "Dataset & Model" ? <ModelInfo/> : <Settings settings={settings} onSave={setSettings}/>;
+  }}/> : page === "Tracking & Trajectory" ? <Trajectory src={selectedVideo?.previewUrl} openVideo={showResults} result={analysisResult} links={links} setLinks={value=>{setLinks(value);if(current)void update({...current,links:Array.from(value)})}}/> : page === "Payload Assessment" ? <><PayloadEvidence key={runId} file={selectedVideo?.file} result={analysisResult ?? undefined} saved={current?.payload} save={current ? payload=>update({...current,payload}):undefined}/><Parcel save={current ? measurements=>{void update({...current,measurements})}:undefined} src={selectedVideo?.previewUrl} choose={() => navigate("Video Analysis")}/>{analysisResult?.assessment && <TrackSummary result={analysisResult}/>}</> : page === "Event Logs" ? <History runs={runs} open={restore} remove={remove} update={update} events={<Logs records={records}/>}/> : page === "Dataset & Model" ? <ModelInfo/> : <Settings settings={settings} onSave={setSettings}/>;
+  const reviewPage = page==="Video Analysis" || (page==="Tracking & Trajectory" && !!analysisResult?.tracks.length);
   return <div className={"app editorial"+(page==="Overview"&&!analysisResult&&!selectedVideo?" landing":"")+(studio?" studio":"")} data-theme={studio?studioTheme:theme}>
-    <Header review={page==="Video Analysis"&&analysisResult||undefined} results={analysisResult ? page==="Video Analysis" ? jumpToVideo : showResults : undefined} page={page} navigate={navigate} theme={studio?studioTheme:theme} setTheme={studio?setStudioTheme:setTheme}/>
+    <Header review={reviewPage ? analysisResult ?? undefined : undefined} results={analysisResult ? page==="Video Analysis" ? jumpToVideo : showResults : undefined} page={page} navigate={navigate} theme={studio?studioTheme:theme} setTheme={studio?setStudioTheme:setTheme}/>
     <main>
       {(error||warning)&&<div className="wrap notice error-notice" role="alert">{error||warning}</div>}
       <div ref={transition} key={page} className="page-transition">
@@ -791,7 +810,7 @@ function Workspace({uid}:{uid:string}) {
           <Results key={runId} result={analysisResult} source={analysisResult.annotatedVideoUrl ?? selectedVideo?.previewUrl}
             initial={cardIndex} open={openSection}/>}
         {page === "Overview" ? content : <div id="analysis-workspace" tabIndex={-1} className="wrap workspace">
-          {!(analysisResult&&page==="Video Analysis")&&<div className="workspace-title">
+          {!(analysisResult&&reviewPage)&&<div className="workspace-title">
             <h1>{page==="Event Logs"?"History & logs":page}</h1>
             {selectedVideo && page!=="Video Analysis" && <span className="source-name"><Icon name="file" size={15}/>{selectedVideo.file.name}</span>}
           {page==="Video Analysis" && localOnly && <label className="keep-media"><input type="checkbox" checked={keep} onChange={e=>setKeep(e.target.checked)}/>Save video with results on this device</label>}

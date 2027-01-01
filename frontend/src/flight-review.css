@@ -119,3 +119,38 @@
   .review-ids button{padding-inline:16px}
   .flight-room .review-details summary{font-size:15px}
 }
+
+/* Flight paths share the review player, frame clock and selected ID. */
+.path-workspace .review-score{margin-bottom:16px}
+.plot-tabs,.path-tools,.path-ledger{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.plot-tabs{justify-content:flex-start;gap:20px;margin-bottom:14px;border-bottom:1px solid var(--border)}
+.plot-tabs button{color:var(--muted);font-size:14px;font-weight:540;padding:6px 0 9px;border-bottom:2px solid transparent}
+.plot-tabs button[aria-pressed=true]{color:var(--text);border-color:var(--signal)}
+.plot-tabs+.confidence-chart{margin-top:32px}
+.route-panel{--grid:color-mix(in srgb,var(--muted) 12%,transparent);margin-bottom:16px;color:var(--muted);font-size:13px}
+.route-panel .plot{border-radius:10px;aspect-ratio:2.05;background:linear-gradient(var(--grid) 1px,transparent 1px) center/26px 26px,linear-gradient(90deg,var(--grid) 1px,transparent 1px) center/26px 26px,var(--surface-2);border:1px solid var(--border-soft)}
+.route-panel .plot svg{height:100%;width:100%;overflow:hidden}
+.route-panel .zoom-tools{gap:4px}
+.route-panel .zoom-tools button{background:transparent;min-width:29px;height:29px;color:var(--text);padding:0 7px}
+.route-panel .plot-key{font:inherit;margin:8px 0 0;justify-content:flex-start}
+.route-panel .plot-key span{margin:0}
+.route-panel label{display:flex;gap:7px;align-items:center;margin-top:8px}
+.route-panel .compare-paths{color:var(--signal);font-weight:560}
+.path-tools{margin-bottom:10px;flex-wrap:wrap}
+.path-workspace .segment-note{font-size:13px;margin:10px 0}
+.path-workspace .path-ledger{margin-top:15px;border-top:1px solid var(--border);padding-top:32px;flex-wrap:wrap}
+.path-ledger h2{font-weight:560;font-size:clamp(30px,3vw,50px);line-height:1.1;letter-spacing:-.055em}
+.path-ledger em{font:italic 1.12em/.9 "Instrument Serif",serif}
+.path-context{color:var(--muted);overflow-wrap:anywhere;margin-top:-8px}
+.path-workspace .data-summary{grid-template-columns:repeat(3,minmax(0,1fr));gap:0}
+.path-workspace .data-summary>div,.path-workspace>.card{background:transparent;border:none;box-shadow:none;border-radius:0;padding:16px 0}
+.path-workspace>.card{border-top:1px solid var(--border)}
+.path-workspace>.notice{background:transparent;border:0;padding:0;color:var(--muted)}
+.path-workspace .review-main .route-panel{margin-top:15px}
+.path-workspace .scrubber{margin-bottom:16px}
+@media(max-width:600px){
+  .path-workspace .data-summary{grid-template-columns:1fr}
+  .path-workspace .data-summary>div{padding:9px 0}
+  .path-workspace .view-switch{flex-wrap:wrap}
+  .path-workspace .view-switch button{font-size:12px}
+}
