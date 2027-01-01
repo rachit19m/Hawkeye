@@ -4,7 +4,8 @@ import Blueprint from "./Blueprint";
 import ManualReview, {type ReviewProps} from "./ManualReview";
 import { Account, History, useHistory, localOnly, type Entry } from "./history";
 import { gsap } from "gsap";
-import FlightScene from "./FlightScene";
+import Results from "./Results";
+import Intro from "./Intro";
 import { reviewGroups, possibleReturns, type Links } from "./returnReview";
 import PayloadEvidence from "./PayloadEvidence";
 import Parcel from "./Parcel";
@@ -19,7 +20,7 @@ import {
   type DetectionPoint,
 } from "./services/analysis";
 
-type Page =
+export type Page =
   | "Overview"
   | "Video Analysis"
   | "Tracking & Trajectory"
@@ -128,7 +129,8 @@ const shortLabels: Partial<Record<Page, string>> = {
   "Payload Assessment": "Payload",
 };
 
-function Header({page, navigate, theme, setTheme}: {
+function Header({page, navigate, theme, setTheme, results}: {
+  results?:()=>void;
   page: Page; navigate: (page: Page) => void; theme: Theme; setTheme: (theme: Theme) => void;
 }) {
   const bar = useRef<HTMLElement>(null);
@@ -175,8 +177,10 @@ function Header({page, navigate, theme, setTheme}: {
         )}
         <span ref={line} className="active-line" aria-hidden="true"/>
       </nav>
-      <button className="theme-toggle" onClick={()=>setTheme(theme === "dark" ? "light" : "dark")}
+      <div className="header-actions"><button className="theme-toggle" onClick={()=>setTheme(theme === "dark" ? "light" : "dark")}
         aria-label={switchLabel} title={switchLabel}><Icon name={theme === "dark" ? "sun" : "moon"} size={19}/></button>
+        <button className="ink-pill header-cta" onClick={results ?? (()=>navigate(page==="Video Analysis" ? "Event Logs" : "Video Analysis"))}>{page==="Video Analysis" ? results ? "Jump to video" : "View history" : results ? "View results" : "Open workspace"} <span aria-hidden="true"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M4 16 16 4M4 4h12v12"/></svg></span></button>
+      </div>
     </div>
   </header>;
 }
@@ -258,24 +262,10 @@ function Overview({ openPage, video, status, result, runs }: { runs:Entry[];
   const tools = [
     ["detect","Video analysis","Detect drones in a recording.","Video Analysis"],
     ["route","Flight paths","Explore movement frame by frame.","Tracking & Trajectory"],
-    ["box","Payload review","Compare objects across clips.","Payload Assessment"]
+    ["box","Payload review","Inspect possible attachments.","Payload Assessment"]
   ] as const;
   return <>
-    {idle && <section className="hero">
-      <div className="wrap stage">
-        <div className="hero-copy">
-          <div className="kicker"><i/>Computer vision</div>
-          <h1>Drone video<br/>analysis<span>.</span></h1>
-          <p>Detect drones, map flight paths and review every frame of your footage.</p>
-          <div className="hero-actions">
-            <Button icon="upload" onClick={openVideo}>{video ? "Open video analysis" : "Analyze video"}</Button>
-            <Button variant="secondary" onClick={()=>openPage("Event Logs")}><Icon name="clock" size={17}/> View history
-            </Button>
-          </div>
-        </div>
-        <FlightScene/>
-      </div>
-    </section>}
+    {idle && <Intro analyze={openVideo} history={()=>openPage("Event Logs")} tracking={openTracking} model={()=>openPage("Dataset & Model")}/>}
     <div className="wrap content overview">
       {idle && <section className="tools">
         <div className="toolhead"><h2>Workspace</h2><span><Icon name="shield" size={15}/>{analysisBackend.isConfigured?"API processing":"On-device processing"}</span></div>
@@ -457,7 +447,7 @@ function VideoAnalysis({ marks, saveMarks, progress, video, status, result, sett
     <div className={"analysis-layout"+(folded?" folded":"")}>
       <Card className="analysis-video">
         <CardHeader title={showingAnnotated ? "Annotated result" : "Source video"} action={<div className="trajectory-actions"><button className="button ghost" aria-expanded={!folded} onClick={()=>fold(!folded)}>{folded?"Show details":"Hide details"}</button><Badge tone={result ? "good" : video ? "warn" : "neutral"}>{result ? "Processed" : video ? "Not analyzed" : "Empty"}</Badge></div>}/>
-        {previewSource ? <div className="source-video-wrap">
+        {previewSource ? <div className={"source-video-wrap"+(processing?" scanning":"")}>
             {failedPreview === previewSource
               ? <div><p role="status">This browser could not play the video. {showingAnnotated ? "Download it to open in a media player." : result ? "Try the annotated result to view the processed clip." : "You can still submit it for analysis."}</p><Button variant="secondary" onClick={() => setFailedPreview(null)}>Retry playback</Button></div>
               : <Playback marks={marks} saveMarks={showingAnnotated?undefined:saveMarks} key={previewSource} className="source-video"
@@ -673,6 +663,7 @@ function App(){return <Account>{uid=><Workspace key={uid} uid={uid}/>}</Account>
 function Workspace({uid}:{uid:string}) {
   const {runs,update,error}=useHistory(uid);
   const [keep,setKeep]=useState(false);
+  const [cardIndex,setCardIndex]=useState(0);
   const [runId,setRunId]=useState("");
   const current=runs.find(r=>r.id===runId);
   const [warning,setWarning]=useState("");
@@ -698,7 +689,7 @@ function Workspace({uid}:{uid:string}) {
   });
   const studio=["Video Analysis","Tracking & Trajectory","Payload Assessment"].includes(page);
   const [studioTheme,setStudioTheme]=useState<Theme>(()=>{
-    try{return localStorage.getItem("hawkeye-studio")==="light"?"light":"dark"}catch{return "dark"}
+    try{return localStorage.getItem("hawkeye-studio")==="dark"?"dark":"light"}catch{return "light"}
   });
   useEffect(() => {
     document.documentElement.dataset.theme = studio?studioTheme:theme;
@@ -722,6 +713,7 @@ function Workspace({uid}:{uid:string}) {
     const previewUrl = URL.createObjectURL(file);
     setSelectedVideo({ file, previewUrl });
     setLinks(new Map());
+    setCardIndex(0);
     setRunId("");setWarning("");
     setAnalysisResult(null);
     setAnalysisStatus("ready");
@@ -733,6 +725,7 @@ function Workspace({uid}:{uid:string}) {
     setRequestError(null);
     setSelectedVideo(null);
     setLinks(new Map());
+    setCardIndex(0);
     setRunId("");setWarning("");
     setAnalysisResult(null);
     setAnalysisStatus("idle");
@@ -752,6 +745,7 @@ function Workspace({uid}:{uid:string}) {
     setAnalysisStage("uploading");
     setAnalysisStatus("processing");
     setLinks(new Map());
+    setCardIndex(0);
     setRunId("");setWarning("");
     setAnalysisResult(null);
     const previousUpload = retryUpload.current;
@@ -818,15 +812,35 @@ function Workspace({uid}:{uid:string}) {
       if(entry.id===runId) resetVideo();
     }).catch(()=>{});
   }
+  useLayoutEffect(()=>{
+    if(analysisResult && page==="Video Analysis") window.scrollTo({top:0,behavior:"instant"});
+  },[analysisResult,page]);
+  function showResults() {
+    navigate("Video Analysis");
+    requestAnimationFrame(()=>document.querySelector<HTMLElement>(".wheel")?.focus({preventScroll:true}));
+  }
+  function openSection(next:Page, index:number){
+    setCardIndex(index);
+    if(next!=="Video Analysis") return navigate(next);
+    jumpToVideo();
+  }
+  function jumpToVideo(){
+    const workspace = document.getElementById("analysis-workspace");
+    workspace?.focus({preventScroll:true});
+    workspace?.scrollIntoView({behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth"});
+  }
   const content = page === "Overview" ? <Overview runs={runs} openPage={navigate} video={selectedVideo} status={analysisStatus} result={analysisResult}/> : page === "Video Analysis" ? <VideoAnalysis marks={current?.marks??[]} saveMarks={current && selectedVideo ? marks=>update({...current,marks}):undefined} progress={progress} video={selectedVideo} status={analysisStatus} result={analysisResult} settings={settings} onSelectVideo={selectVideo} onReset={resetVideo} onRun={runAnalysis} stage={analysisStage} requestError={requestError} onDuration={duration => {
     if (Number.isFinite(duration)) setSelectedVideo(current => current && { ...current, duration });
   }}/> : page === "Tracking & Trajectory" ? <Trajectory src={selectedVideo?.previewUrl??analysisResult?.annotatedVideoUrl} openVideo={()=>navigate("Video Analysis")} result={analysisResult} links={links} setLinks={value=>{setLinks(value);if(current)void update({...current,links:Array.from(value)})}}/> : page === "Payload Assessment" ? <><PayloadEvidence key={runId} file={selectedVideo?.file} result={analysisResult ?? undefined} saved={current?.payload} save={current ? payload=>update({...current,payload}):undefined}/><Parcel save={current ? measurements=>{void update({...current,measurements})}:undefined} src={selectedVideo?.previewUrl} choose={() => navigate("Video Analysis")}/>{analysisResult?.assessment && <TrackSummary result={analysisResult}/>}</> : page === "Event Logs" ? <History runs={runs} open={restore} remove={remove} update={update} events={<Logs records={records}/>}/> : page === "Dataset & Model" ? <ModelInfo/> : <Settings settings={settings} onSave={setSettings}/>;
-  return <div className={"app"+(studio?" studio":"")} data-theme={studio?studioTheme:theme}>
-    <Header page={page} navigate={navigate} theme={studio?studioTheme:theme} setTheme={studio?setStudioTheme:setTheme}/>
+  return <div className={"app editorial"+(page==="Overview"&&!analysisResult&&!selectedVideo?" landing":"")+(studio?" studio":"")} data-theme={studio?studioTheme:theme}>
+    <Header results={analysisResult ? page==="Video Analysis" ? jumpToVideo : showResults : undefined} page={page} navigate={navigate} theme={studio?studioTheme:theme} setTheme={studio?setStudioTheme:setTheme}/>
     <main>
       {(error||warning)&&<div className="wrap notice error-notice" role="alert">{error||warning}</div>}
       <div ref={transition} key={page} className="page-transition">
-        {page === "Overview" ? content : <div className="wrap workspace">
+        {analysisResult && page==="Video Analysis" &&
+          <Results key={runId} result={analysisResult} source={analysisResult.annotatedVideoUrl ?? selectedVideo?.previewUrl}
+            initial={cardIndex} open={openSection}/>}
+        {page === "Overview" ? content : <div id="analysis-workspace" tabIndex={-1} className="wrap workspace">
           <div className="workspace-title">
             <h1>{page==="Event Logs"?"History & logs":page}</h1>
             {selectedVideo && page!=="Video Analysis" && <span className="source-name"><Icon name="file" size={15}/>{selectedVideo.file.name}</span>}

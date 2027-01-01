@@ -1,10 +1,11 @@
 import {
-  AmbientLight, BoxGeometry, BufferGeometry, Color, CylinderGeometry, DirectionalLight,
+  ShaderMaterial, Points, Vector2, Float32BufferAttribute, AmbientLight, BoxGeometry, BufferGeometry, Color, CylinderGeometry, DirectionalLight,
   DoubleSide, ExtrudeGeometry, Group, HemisphereLight, Mesh, MeshPhongMaterial,
   PerspectiveCamera, Scene, Shape, SphereGeometry, Vector3, WebGLRenderer,
 } from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { MeshSurfaceSampler } from "three/examples/jsm/math/MeshSurfaceSampler.js";
 import { gsap } from "gsap";
 
 // Bake stationary parts together by finish, leaving each rotor free to spin.
@@ -160,6 +161,78 @@ function quadcopter() {
   return {body, rotors};
 }
 
+// Sample the same airframe and propellers that the viewer rotates. Dust stays
+// attached to each moving part, including when switching to the overhead view.
+function hologram(body: Group) {
+  const uniforms = {
+    drift:{ value: 1 }, time:{ value: 0 }, density:{ value:1 },
+    pointer:{ value: new Vector2(8,8) },
+  };
+  const material = new ShaderMaterial({
+    transparent:true, depthWrite:false, uniforms,
+    vertexShader: `
+      attribute vec3 seed;
+      uniform float time, drift, density;
+      uniform vec2 pointer;
+      varying float opacity;
+      void main() {
+        vec3 p = position;
+        vec4 clip = projectionMatrix * modelViewMatrix * vec4(p,1.);
+        vec2 d = clip.xy / clip.w - pointer;
+        float force = 1. - smoothstep(.03,.32,length(d));
+        float haze = pow(abs(seed.z), 6.);
+        float phase = time*.8 + seed.x*10.;
+        p += (seed + vec3(sin(phase),cos(phase),sin(phase*.7))*.35)
+          * (.018 + haze*.83 + drift*4.5 + force*.48);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(p,1.);
+        gl_PointSize = density * (1.2 + abs(seed.y)*1.2);
+        opacity = (.58 - haze*.33) * (.65 + .35*abs(seed.x));
+      }`,
+    fragmentShader: `
+      varying float opacity;
+      void main(){
+        float r = length(gl_PointCoord-.5);
+        gl_FragColor = vec4(.085,.08,.063,opacity*(1.-smoothstep(.29,.5,r)));
+      }`,
+  });
+  const clouds: Points[] = [];
+  const finishes = new Set<MeshPhongMaterial>();
+  const point = new Vector3();
+  body.traverse(parent=>{
+    if (!(parent instanceof Group)) return;
+    const parts = parent.children.filter(child=>child instanceof Mesh);
+    const geometry = mergeGeometries(parts.map(m=>m.geometry));
+    const sampler = new MeshSurfaceSampler(new Mesh(geometry,parts[0].material)).build();
+    const count = parent===body ? 29000 : 2600;
+    const coords = new Float32Array(count*3);
+    for (let i=0;i<count;i++) { sampler.sample(point); point.toArray(coords,i*3); }
+    const dots = new BufferGeometry();
+    dots.setAttribute("position",new Float32BufferAttribute(coords,3));
+    dots.setAttribute("seed",new Float32BufferAttribute(coords.map(()=>Math.random()*2-1),3));
+    const cloud = new Points(dots,material);
+    clouds.push(cloud);
+    parent.add(cloud);
+    geometry.dispose();
+    for (const m of parts) finishes.add(m.material);
+  });
+  for (const finish of finishes) {
+    finish.alphaHash = true;
+    finish.color.setScalar(finish.color.g*.94);
+    finish.emissive.setScalar(0);
+    finish.specular.setScalar(.18);
+  }
+  return {
+    uniforms,
+    draw() {
+      for (const finish of finishes) finish.opacity = .78*(1-uniforms.drift.value);
+    },
+    dispose(){
+      for(const cloud of clouds) cloud.geometry.dispose();
+      material.dispose();
+    },
+  };
+}
+
 export function mountScene(canvas: HTMLCanvasElement, ready: () => void, lost: () => void) {
   const context = canvas.getContext("webgl2",{alpha:true,antialias:true,powerPreference:"low-power"});
   if (!context) return;
@@ -168,31 +241,37 @@ export function mountScene(canvas: HTMLCanvasElement, ready: () => void, lost: (
   const scene = new Scene();
   const camera = new PerspectiveCamera(27,1,.1,60);
   const {body, rotors} = quadcopter();
+  const dust = hologram(body);
+  const { drift, pointer } = dust.uniforms;
+  const gather = gsap.to(drift,{value:0,duration:1.55,ease:"power3.out",paused:true});
   const key = new DirectionalLight(0xfffbf6,2.25);
   key.position.set(-4,8,4);
-  const rim = new DirectionalLight(0xd1e6ff,3.6);
+  const rim = new DirectionalLight(0xfff8e6,3.6);
   rim.position.set(4,2,-5);
-  scene.add(body,key,rim,new HemisphereLight(0xf4f8ff,0xb4c8ea,1.22),new AmbientLight(0xffffff,.25));
+  scene.add(body,key,rim,new HemisphereLight(0xfffef4,0xb8afa3,1.22),new AmbientLight(0xffffff,.25));
 
   let visible = false, paused = false, dragging = false, previousX = 0, last = 0;
-  const pose = {yaw: -.40, pitch: .195, roll: -.17, altitude:0};
-  const hover = gsap.to(pose,{altitude:.128,roll:-.12, duration:2.45, ease:"sine.inOut",yoyo:true,repeat:-1,paused:true});
+  const pose = {yaw: -.51, pitch: .35, roll: -.21, altitude:0};
+  const hover = gsap.to(pose,{altitude:.128,roll:-.15, duration:2.45, ease:"sine.inOut",yoyo:true,repeat:-1,paused:true});
   let planView=false;
   function render() {
     body.rotation.set(pose.pitch,pose.yaw,pose.roll,"ZXY");
     body.position.y=.05+pose.altitude;
+    dust.draw();
     renderer.render(scene,camera);
   }
   function frame(time: number) {
     const elapsed = time-last;
     if (elapsed < 1/32) return;
     last=time;
+    dust.uniforms.time.value=time;
     rotors.forEach((rotor,i) => { rotor.rotation.y += (i===1 || i===2 ? 1 : -1)*Math.min(elapsed,.05)*2.45 });
     render();
   }
   function sync() {
     const active = visible && !document.hidden && !paused;
     hover.paused(!active);
+    gather.paused(!active);
     if (active) gsap.ticker.add(frame);
     else gsap.ticker.remove(frame);
   }
@@ -201,6 +280,7 @@ export function mountScene(canvas: HTMLCanvasElement, ready: () => void, lost: (
     if (!w || !h) return;
     renderer.setPixelRatio(Math.min(devicePixelRatio,1.75));
     renderer.setSize(w,h,false);
+    dust.uniforms.density.value=renderer.getPixelRatio()*Math.min(1,w/560);
     camera.aspect=w/h;
     camera.position.z = Math.max(planView?16.5:10.9, 20.15/camera.aspect);
     camera.updateProjectionMatrix();
@@ -226,18 +306,20 @@ export function mountScene(canvas: HTMLCanvasElement, ready: () => void, lost: (
       previousX=e.clientX;
     } else if (!paused && !planView && e.pointerType==="mouse") {
       const box=canvas.getBoundingClientRect();
-      gsap.to(pose,{pitch:.195+((e.clientY-box.top)/box.height-.5)*.23,duration:.48,overwrite:"auto"});
+      pointer.value.set(2*(e.clientX-box.left)/box.width-1,1-2*(e.clientY-box.top)/box.height);
+      gsap.to(pose,{pitch:.35+((e.clientY-box.top)/box.height-.5)*.23,duration:.48,overwrite:"auto"});
     }
   }
   function up(){ dragging=false }
   function leave() {
-    if (!paused && !planView) gsap.to(pose,{pitch:.195,duration:.6,overwrite:"auto"});
+    pointer.value.set(8,8);
+    if (!paused && !planView) gsap.to(pose,{pitch:.35,duration:.6,overwrite:"auto"});
   }
   function view(top:boolean){
     planView=top;
     gsap.killTweensOf(pose,"yaw,pitch");
     resize();
-    gsap.to(pose,{pitch:top?Math.PI/2:.195,yaw:top?0:-.40,duration:paused?0:.65,ease:"power3.inOut",onUpdate:render});
+    gsap.to(pose,{pitch:top?Math.PI/2:.35,yaw:top?0:-.51,duration:paused?0:.65,ease:"power3.inOut",onUpdate:render});
   }
   function reset(){ view(false) }
   function restore(){ resize(); ready(); sync() }
@@ -257,7 +339,7 @@ export function mountScene(canvas: HTMLCanvasElement, ready: () => void, lost: (
     rotate, reset, top:()=>view(true),
     pause(value: boolean) {
       paused=value;
-      if (paused) gsap.killTweensOf(pose,"pitch");
+      if (paused) { gather.progress(1); gsap.killTweensOf(pose,"pitch"); leave(); render() }
       sync();
     },
     dispose() {
@@ -278,6 +360,8 @@ export function mountScene(canvas: HTMLCanvasElement, ready: () => void, lost: (
           mesh.material.dispose();
         }
       });
+      dust.dispose();
+      gather.kill();
       renderer.dispose();
     }
   };
