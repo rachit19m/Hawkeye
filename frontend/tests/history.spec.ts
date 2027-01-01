@@ -11,7 +11,8 @@ test("history stays empty until success, survives reload and supports review and
   await page.locator('input[type=file]').setInputFiles({name:"clip.mp4",mimeType:"video/mp4",buffer:Buffer.from("fixture")});
   await button("Start analysis").click();
   await expect(page.getByText("83.0%").first()).toBeVisible();
-  await button("History & Event Logs").click();
+  await button("Previous section").click();
+  await button("Open History & logs").click();
   await expect(button("View analysis")).toBeVisible();
   await page.reload();
   await expect(page.locator(".metric strong")).toHaveText(["1","1","7","83.0%"]);
@@ -43,8 +44,9 @@ test("zero tracks persist without sample data and video storage requires opt-in"
   await box.check();
   await page.locator("input[type=file]").setInputFiles({name:"empty.mp4",mimeType:"video/mp4",buffer:Buffer.from("fixture")});
   await click("Start analysis");
-  await expect(page.getByText("Processed",{exact:true})).toBeVisible();
-  await click("History & Event Logs");
+  await expect(page.getByRole("heading", {name:"Flight review"})).toBeVisible();
+  await click("Previous section");
+  await click("Open History & logs");
   await expect(page.getByText(/Video saved/)).toBeVisible();
   await page.reload();
   await expect(page.locator(".metric strong")).toHaveText(["1","0","13","—"]);

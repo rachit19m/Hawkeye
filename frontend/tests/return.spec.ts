@@ -20,7 +20,7 @@ for (const auto of [true,false]) test("review preserves raw IDs and gaps, automa
   const loaded = page.waitForResponse("**/return.csv");
   await click("Start analysis");
   await loaded;
-  await click("Tracking & Trajectory");
+  await click("Open Flight paths");
   if (auto) {
     await expect(page.getByText(/Automatic Re-ID · Estimated/)).toBeVisible();
     await expect(page.getByText(/RAW TRACKS 1, 3/)).toBeVisible();
@@ -33,7 +33,7 @@ for (const auto of [true,false]) test("review preserves raw IDs and gaps, automa
   await expect(page.getByText(/15 missing frames/)).toBeVisible();
   await click("Link under ID 1");
   await expect(page.locator(".chart-line")).toHaveAttribute("d",/^M[^M]+M/);
-  await click("Overview");
+  await click("Hawkeye home");
   await click("Tracking & Trajectory");
   await expect(page.getByText(/RAW TRACKS 1, 3/)).toBeVisible();
   await click("Frame detections");
@@ -43,5 +43,5 @@ for (const auto of [true,false]) test("review preserves raw IDs and gaps, automa
   expect(csv).toContain("17,18,20,8,6,0.8,3,1");
   expect(csv.split("\n")).toHaveLength(5);
   await click("Separate linked tracks");
-  await expect(page.getByLabel("Select track").locator("option")).toHaveCount(3);
+  await expect(page.getByRole("group",{name:"Select track"}).getByRole("button")).toHaveCount(3);
 });
