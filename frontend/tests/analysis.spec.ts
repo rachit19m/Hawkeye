@@ -73,12 +73,17 @@ test("shows the selected track's assessment and its run settings", async ({ page
     buffer: Buffer.from("fixture"),
   });
   await page.getByRole("button", { name: "Start analysis" }).click();
+  await page.getByRole("button",{name:"Open Playback"}).click();
+  await page.getByText("Track details",{exact:true}).click();
+  await page.getByText("Analysis configuration",{exact:true}).click();
   await expect(page.getByText("SHORT TRACK", { exact: true })).toBeVisible();
   await expect(page.getByText("The track was detected in 1 frames against a threshold of 4.")).toBeVisible();
   await expect(page.getByText("0.20", { exact: true })).toBeVisible();
   await expect(page.getByText("Frame 0 · ID 2")).toBeVisible();
+  await page.getByText("Export",{exact:true}).click();
   await expect(page.getByRole("link",{name:"Download frame audit CSV"})).toHaveAttribute("href",/audit.csv/);
-  await page.getByLabel("Summarize raw track").selectOption("1");
+  await page.keyboard.press("Escape");
+  await page.getByRole("button",{name:"ID 1",exact:true}).click();
   await expect(page.getByText("TRACK PERSISTENT",{exact:true})).toBeVisible();
   await expect(page.getByText("The track was detected in 5 frames against a threshold of 4.")).toBeVisible();
   await page.getByRole("button", { name: "Next section" }).click();

@@ -1,5 +1,5 @@
-import { report } from "./report";
-import PathReview, { frameAt, Timeline } from "./Review";
+import FlightReview, { ExportMenu } from "./FlightReview";
+import PathReview from "./Review";
 import Blueprint from "./Blueprint";
 import ManualReview, {type ReviewProps} from "./ManualReview";
 import { Account, History, useHistory, localOnly, type Entry } from "./history";
@@ -170,12 +170,23 @@ function WorkspaceNav({page, navigate}: {page: Page; navigate: (page: Page) => v
       </nav>;
 }
 
-function Header({page, navigate, theme, setTheme, results}: {
+function Header({page, navigate, theme, setTheme, results, review}: {
+  review?:AnalysisResult;
   results?:()=>void;
   page: Page; navigate: (page: Page) => void; theme: Theme; setTheme: (theme: Theme) => void;
 }) {
   const switchLabel = theme === "dark" ? "Switch to light mode" : "Switch to dark mode";
   const hasCarousel = page === "Video Analysis" && !!results;
+  const [inspecting,setInspecting]=useState(false);
+  useLayoutEffect(()=>{
+    if(!review){setInspecting(false);return}
+    const workspace=document.getElementById("analysis-workspace")!;
+    const sync=()=>setInspecting(workspace.getBoundingClientRect().top < Math.max(115,innerHeight*.35));
+    sync();
+    window.addEventListener("scroll",sync,{passive:true});
+    window.addEventListener("resize",sync);
+    return ()=>{window.removeEventListener("scroll",sync);window.removeEventListener("resize",sync)};
+  },[review]);
   return <header className={hasCarousel ? "workspace-header results-header" : "workspace-header"}>
     <div className="wrap header-row">
       <button className="brand" onClick={()=>navigate("Overview")} aria-label="Hawkeye home">
@@ -188,7 +199,7 @@ function Header({page, navigate, theme, setTheme, results}: {
         </button>}
         <button className="theme-toggle" onClick={()=>setTheme(theme === "dark" ? "light" : "dark")}
         aria-label={switchLabel} title={switchLabel}><Icon name={theme === "dark" ? "sun" : "moon"} size={19}/></button>
-        <button className="ink-pill header-cta" onClick={results ?? (()=>navigate(page==="Video Analysis" ? "Event Logs" : "Video Analysis"))}>{page==="Video Analysis" ? results ? "Jump to video" : "View history" : results ? "View results" : "Open workspace"} <span aria-hidden="true"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M4 16 16 4M4 4h12v12"/></svg></span></button>
+        {review&&inspecting?<ExportMenu result={review}/>:<button className="ink-pill header-cta" onClick={results ?? (()=>navigate(page==="Video Analysis" ? "Event Logs" : "Video Analysis"))}>{page==="Video Analysis" ? results ? "Jump to video" : "View history" : results ? "View results" : "Open workspace"} <span aria-hidden="true"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M4 16 16 4M4 4h12v12"/></svg></span></button>}
       </div>
     </div>
   </header>;
@@ -353,50 +364,15 @@ function formatFileSize(bytes: number) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function VideoAnalysis({ marks, saveMarks, progress, video, status, result, settings, onSelectVideo, onReset, onRun, stage, requestError, onDuration }: ReviewProps & { video: SelectedVideo | null; status: AnalysisStatus; result: AnalysisResult | null; settings: AnalysisSettings; onSelectVideo: (file: File) => void; onReset: () => void; onRun: () => void; progress: number; stage: AnalysisStage; requestError: string | null; onDuration: (duration: number) => void }) {
+function VideoAnalysis({ back, marks, saveMarks, progress, video, status, result, settings, onSelectVideo, onReset, onRun, stage, requestError, onDuration }: ReviewProps & { back:()=>void; video: SelectedVideo | null; status: AnalysisStatus; result: AnalysisResult | null; settings: AnalysisSettings; onSelectVideo: (file: File) => void; onReset: () => void; onRun: () => void; progress: number; stage: AnalysisStage; requestError: string | null; onDuration: (duration: number) => void }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [message, setMessage] = useState<string | null>(null);
   const processing = status === "processing";
   const [failedPreview, setFailedPreview] = useState<string | null>(null);
-  const annotatedUrl = result?.annotatedVideoUrl;
-  const [sourceForResult, setSourceForResult] = useState<string | null>(null);
-  const showingAnnotated = Boolean(annotatedUrl && sourceForResult !== annotatedUrl);
-  const previewSource = showingAnnotated ? annotatedUrl : video?.previewUrl;
+  const previewSource=video?.previewUrl;
   const stageLabel = !analysisBackend.isConfigured ? { uploading: "Loading drone model", processing: "Analyzing on device · "+progress+"%", loading: "Preparing results" }[stage] : { uploading: "Uploading video", processing: "Analyzing video", loading: "Loading results" }[stage];
   const [folded,fold]=useState(false);
   const [dragging,setDragging]=useState(false);
-  const [choice,setChoice]=useState("");
-  const [frame,setFrame]=useState(0);
-  const resume=useRef(0);
-  useEffect(()=>{setChoice("");setFrame(0);resume.current=0},[result,video?.previewUrl]);
-  const visible=useMemo(()=>{
-    const frames=new Map<number,string[]>();
-    for(const t of result?.tracks??[])for(const p of t.detections){
-      const ids=frames.get(p.frame)??[];
-      ids.push(t.id);
-      frames.set(p.frame,ids);
-    }
-    return frames;
-  },[result]);
-  const motionByFrame=useMemo(()=>new Map(result?.motionEstimates?.map(p=>[p.frame,p.id])),[result]);
-  const motionId=motionByFrame.get(frame);
-  const ids=visible.get(frame)??[];
-  const rawIds=useMemo(()=>new Map(result?.tracks.map(t=>[t.id,t.rawId??t.id])),[result]);
-  const trackLabel=(id:string)=>result?.reidLinks?.[id]
-    ? "ID "+result.reidLinks[id]+" (estimated, raw "+rawIds.get(id)+")" : "ID "+id;
-  const track = result?.tracks.find(t=>t.id===choice)??result?.tracks[0];
-  const event=result?.events.find(e=>e.segmentId ? e.segmentId===track?.id : e.trackId==="Track "+track?.id);
-  const assessment=track===result?.tracks[0]?result?.assessment:event&&result?{
-    status:event.status,detectedFrames:event.frames,thresholdFrames:result.analysisOptions.persistenceFrames,
-    explanation:undefined
-  }:undefined;
-  function playbackTime(seconds:number){
-    resume.current=seconds;
-    if(result)setFrame(frameAt(result,seconds));
-  }
-  const lastDetection = track?.detections.at(-1);
-  const meanConfidence = track?.detections.length ? track.detections.reduce((sum, item) => sum + item.confidence, 0) / track.detections.length : null;
-
   const handleFile = (file?: File) => {
     if (!file) return;
     if (!/\.(mp4|mov|avi|mkv|webm)$/i.test(file.name)) {
@@ -417,8 +393,10 @@ function VideoAnalysis({ marks, saveMarks, progress, video, status, result, sett
     if (inputRef.current) inputRef.current.value = "";
   };
 
+  const configuration=<div className="data-list"><div><span>Detection model</span><strong>{result?.usedDistantModel ? "YOLO11n + Distant v1" : "Custom YOLO11n"}</strong></div><div><span>Tracking method</span><strong>{analysisBackend.isConfigured ? "BoT-SORT" : "Motion + Re-ID"}</strong></div><div><span>Confidence threshold</span><strong>{(result?.analysisOptions ?? settings).confidenceThreshold.toFixed(2)}</strong></div><div><span>Persistence threshold</span><strong>{(result?.analysisOptions ?? settings).persistenceFrames} frames</strong></div></div>;
   return <div className="content">
     <input ref={inputRef} className="visually-hidden" type="file" accept=".mp4,.mov,.avi,.mkv,.webm" onChange={(event) => { handleFile(event.target.files?.[0]); event.target.value = ""; }}/>
+    {result&&<FlightReview key={result.id} result={result} source={previewSource} back={back} marks={marks} saveMarks={saveMarks} configuration={configuration}/>}
     {!video && !result ? <div className="import-grid">
       <div className={"dropzone"+(dragging?" dragging":"")}
         onDragOver={event=>{event.preventDefault();setDragging(true)}}
@@ -452,43 +430,23 @@ function VideoAnalysis({ marks, saveMarks, progress, video, status, result, sett
     </div>}
     {(message || requestError) && <div className="notice error-notice" role="alert"><Icon name="alert" size={16}/><span>{message || requestError}</span></div>}
     {processing && <div className="progress indeterminate" role="status" aria-live="polite"><div><span className="processing-label"><i className="processing-dot"/>{stageLabel}</span></div><i><span style={progress>0?{width:progress+"%",animation:"none"}:undefined}/></i></div>}
-    {(result||video)&&<>
-    <div className={"analysis-layout"+(folded?" folded":"")}>
-      <Card className="analysis-video">
-        <CardHeader title={showingAnnotated ? "Annotated result" : "Source video"} action={<div className="trajectory-actions"><button className="button ghost" aria-expanded={!folded} onClick={()=>fold(!folded)}>{folded?"Show details":"Hide details"}</button><Badge tone={result ? "good" : video ? "warn" : "neutral"}>{result ? "Processed" : video ? "Not analyzed" : "Empty"}</Badge></div>}/>
-        {previewSource ? <div className={"source-video-wrap"+(processing?" scanning":"")}>
-            {failedPreview === previewSource
-              ? <div><p role="status">This browser could not play the video. {showingAnnotated ? "Download it to open in a media player." : result ? "Try the annotated result to view the processed clip." : "You can still submit it for analysis."}</p><Button variant="secondary" onClick={() => setFailedPreview(null)}>Retry playback</Button></div>
-              : <Playback marks={marks} saveMarks={showingAnnotated?undefined:saveMarks} key={previewSource} className="source-video"
-                  frame={frame} result={result} onFrameTime={playbackTime} resumeAt={resume.current} src={previewSource} controls playsInline preload="metadata"
-                  aria-label={showingAnnotated ? "Annotated analysis video" : "Selected source video"}
-                  onError={() => setFailedPreview(previewSource)}
-                  onDuration={showingAnnotated ? undefined : onDuration}/>}
-            {annotatedUrl && video && <Button variant="secondary" onClick={() => setSourceForResult(showingAnnotated ? annotatedUrl : null)}>
-              {showingAnnotated ? "Show source video" : "Show annotated result"}
-            </Button>}
-            {result && <Button variant="secondary" onClick={()=>report(result)}>Download PDF</Button>}
-            {annotatedUrl && <a href={annotatedUrl.startsWith("blob:") ? annotatedUrl : `${annotatedUrl}?download=true`} download={annotatedUrl.startsWith("blob:") ? "hawkeye.webm" : true}>Download annotated video</a>}
-          </div> : <div className="analysis-empty"><Icon name="video" size={28}/><strong>Results only</strong><span>The video was not saved with this analysis.</span></div>}
-      </Card>
-      <div className="right-stack" hidden={folded}>
-        <Card><CardHeader title="Detection result" eyebrow={track ? "FULL CLIP · "+trackLabel(track.id) : "NO CONFIRMED TRACK"}/>
-          {result && <div className="track-controls">
-            {!!result.tracks.length && <label>Summarize raw track
-              <select value={track?.id} onChange={e=>setChoice(e.target.value)}>
-                {result.tracks.map(t=><option key={t.id} value={t.id}>{trackLabel(t.id)} · {t.detections.length} frames</option>)}
-              </select>
-            </label>}
-            {(result.frameTimes||result.fps) && <span>Frame {frame} · {motionId?"ID "+motionId+" · motion estimate":ids.length?ids.map(trackLabel).join(", "):"No confirmed boxes"}</span>}
-            {!!result.motionEstimates?.length && <small>Amber boxes mark {result.motionEstimates.length} motion estimates supported by nearby detections. Estimates have no confidence score and are excluded from detection statistics.</small>}
-            {result.auditCsvUrl && <><a href={result.auditCsvUrl.startsWith("blob:")?result.auditCsvUrl:result.auditCsvUrl+"?download=true"} download="hawkeye-frame-audit.csv">Download frame audit CSV</a>
-</>}
-          </div>}{track && lastDetection ? <><div className="detection-score"><meter max={1} value={meanConfidence??0} aria-label="Mean detection confidence"/><div><span>MEAN CONFIDENCE</span><strong>{((meanConfidence ?? 0) * 100).toFixed(1)}%</strong></div></div><div className="data-list"><div><span>Last centre coordinate</span><strong>{lastDetection.x.toFixed(0)} × {lastDetection.y.toFixed(0)} px</strong></div><div><span>Frame range</span><strong>{track.detections[0]?.frame ?? "—"}–{lastDetection.frame}</strong></div><div><span>Detection count</span><strong>{track.detections.length}</strong></div><div><span>Track ID</span><strong>{result?.reidLinks?.[track.id]??track.id}</strong></div></div></> : <div className="compact-empty"><Icon name="target" size={22}/><strong>{result?"No AI detections":"No detection result"}</strong><span>{result?"No track passed the confidence and consistency checks. A drone may still be visible.":"Results appear only after Hawkeye processes a video."}</span></div>}</Card>
-        <Card><CardHeader title="Analysis configuration" eyebrow="PIPELINE"/><div className="data-list"><div><span>Detection model</span><strong>{result?.usedDistantModel ? "YOLO11n + Distant v1" : "Custom YOLO11n"}</strong></div><div><span>Tracking method</span><strong>{analysisBackend.isConfigured ? "BoT-SORT" : "Motion + Re-ID"}</strong></div><div><span>Confidence threshold</span><strong>{(result?.analysisOptions ?? settings).confidenceThreshold.toFixed(2)}</strong></div><div><span>Persistence threshold</span><strong>{(result?.analysisOptions ?? settings).persistenceFrames} frames</strong></div></div></Card>
+    {!result&&video&&previewSource&&<>
+      <div className={"analysis-layout"+(folded?" folded":"")}>
+        <Card className="analysis-video">
+          <CardHeader title="Source video" action={<div className="trajectory-actions"><button className="button ghost" aria-expanded={!folded} onClick={()=>fold(!folded)}>{folded?"Show details":"Hide details"}</button><Badge tone="warn">Not analyzed</Badge></div>}/>
+          <div className={"source-video-wrap"+(processing?" scanning":"")}>
+            {failedPreview===previewSource
+              ? <div><p role="status">This browser could not play the video. You can still submit it for analysis.</p><Button variant="secondary" onClick={()=>setFailedPreview(null)}>Retry playback</Button></div>
+              : <Playback marks={marks} saveMarks={saveMarks} key={previewSource} className="source-video"
+                  src={previewSource} controls playsInline preload="metadata" aria-label="Selected source video"
+                  onError={()=>setFailedPreview(previewSource)} onDuration={onDuration}/>}
+          </div>
+        </Card>
+        <div className="right-stack" hidden={folded}>
+          <Card><CardHeader title="Analysis configuration" eyebrow="PIPELINE"/>{configuration}</Card>
+        </div>
       </div>
-    </div>
-    {!!Object.keys(result?.reidLinks??{}).length && result?.reidLinks && <div className="notice">Automatic Re-ID · {Object.keys(result.reidLinks).length} estimated links. Review in Tracking &amp; Trajectory. Track statistics use raw IDs.</div>}
-    {assessment ? <Card className="assessment"><CardHeader title={assessment.status} eyebrow={"PERSISTENCE · RAW TRACK "+track?.id} action={<Badge tone="warn">Monitoring rule</Badge>}/><p className="muted">{assessment.explanation ?? `The track was detected in ${assessment.detectedFrames} frames against a threshold of ${assessment.thresholdFrames}.`}</p><div className="limitation"><Icon name="info" size={17}/><div><strong>Not a threat assessment</strong><span>Persistence does not establish payload presence, malicious intent, or danger.</span></div></div></Card> : <div className="empty-strip"><Icon name="info" size={17}/><span>No assessment is available until an analysis completes successfully.</span></div>}
+      <div className="empty-strip"><Icon name="info" size={17}/><span>No assessment is available until an analysis completes successfully.</span></div>
     </>}
   </div>;
 }
@@ -569,32 +527,15 @@ function TrackSummary({ result }: { result: AnalysisResult | null }) {
   </div>;
 }
 
-function Playback({ frame, result, marks, saveMarks, onDuration, onFrameTime, resumeAt, ...props }: ReviewProps & React.VideoHTMLAttributes<HTMLVideoElement> & { frame:number; result:AnalysisResult|null; onDuration?: (seconds: number) => void; onFrameTime:(seconds:number)=>void; resumeAt:number }) {
+function Playback({ marks, saveMarks, onDuration, ...props }: ReviewProps & React.VideoHTMLAttributes<HTMLVideoElement> & { onDuration?: (seconds: number) => void }) {
   const ref = useRef<HTMLVideoElement>(null);
-  const update=useRef(onFrameTime);
-  update.current=onFrameTime;
-  useEffect(()=>{
-    const video=ref.current;
-    if(!video?.requestVideoFrameCallback)return;
-    let token:number;
-    const tick:VideoFrameRequestCallback=(_,meta)=>{
-      update.current(meta.mediaTime);
-      token=video.requestVideoFrameCallback(tick);
-    };
-    token=video.requestVideoFrameCallback(tick);
-    return ()=>video.cancelVideoFrameCallback(token);
-  },[]);
   const [rate, setRate] = useState(1);
   const [resolution, setResolution] = useState("");
   return <>
-    <video {...props} ref={ref} onSeeked={e=>onFrameTime(e.currentTarget.currentTime)}
-      onTimeUpdate={e=>{if(!("requestVideoFrameCallback" in HTMLVideoElement.prototype))onFrameTime(e.currentTarget.currentTime)}}
-      onLoadedMetadata={({ currentTarget: v }) => {
-      if(resumeAt>0)v.currentTime=resumeAt;
+    <video {...props} ref={ref} onLoadedMetadata={({ currentTarget: v }) => {
       if (v.videoWidth) setResolution(v.videoWidth + " × " + v.videoHeight);
       onDuration?.(v.duration);
     }} onRateChange={event => setRate(event.currentTarget.playbackRate)} />
-    {result && <Timeline result={result} video={ref} frame={frame}/>}
     <label>Playback speed <select value={rate} onChange={event => {
       if (ref.current) ref.current.playbackRate = Number(event.target.value);
     }}>
@@ -838,11 +779,11 @@ function Workspace({uid}:{uid:string}) {
     workspace?.focus({preventScroll:true});
     workspace?.scrollIntoView({behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth"});
   }
-  const content = page === "Overview" ? <Overview runs={runs} openPage={navigate} video={selectedVideo} status={analysisStatus} result={analysisResult}/> : page === "Video Analysis" ? <VideoAnalysis marks={current?.marks??[]} saveMarks={current && selectedVideo ? marks=>update({...current,marks}):undefined} progress={progress} video={selectedVideo} status={analysisStatus} result={analysisResult} settings={settings} onSelectVideo={selectVideo} onReset={resetVideo} onRun={runAnalysis} stage={analysisStage} requestError={requestError} onDuration={duration => {
+  const content = page === "Overview" ? <Overview runs={runs} openPage={navigate} video={selectedVideo} status={analysisStatus} result={analysisResult}/> : page === "Video Analysis" ? <VideoAnalysis back={showResults} marks={current?.marks??[]} saveMarks={current && selectedVideo ? marks=>update({...current,marks}):undefined} progress={progress} video={selectedVideo} status={analysisStatus} result={analysisResult} settings={settings} onSelectVideo={selectVideo} onReset={resetVideo} onRun={runAnalysis} stage={analysisStage} requestError={requestError} onDuration={duration => {
     if (Number.isFinite(duration)) setSelectedVideo(current => current && { ...current, duration });
   }}/> : page === "Tracking & Trajectory" ? <Trajectory src={selectedVideo?.previewUrl??analysisResult?.annotatedVideoUrl} openVideo={()=>navigate("Video Analysis")} result={analysisResult} links={links} setLinks={value=>{setLinks(value);if(current)void update({...current,links:Array.from(value)})}}/> : page === "Payload Assessment" ? <><PayloadEvidence key={runId} file={selectedVideo?.file} result={analysisResult ?? undefined} saved={current?.payload} save={current ? payload=>update({...current,payload}):undefined}/><Parcel save={current ? measurements=>{void update({...current,measurements})}:undefined} src={selectedVideo?.previewUrl} choose={() => navigate("Video Analysis")}/>{analysisResult?.assessment && <TrackSummary result={analysisResult}/>}</> : page === "Event Logs" ? <History runs={runs} open={restore} remove={remove} update={update} events={<Logs records={records}/>}/> : page === "Dataset & Model" ? <ModelInfo/> : <Settings settings={settings} onSave={setSettings}/>;
   return <div className={"app editorial"+(page==="Overview"&&!analysisResult&&!selectedVideo?" landing":"")+(studio?" studio":"")} data-theme={studio?studioTheme:theme}>
-    <Header results={analysisResult ? page==="Video Analysis" ? jumpToVideo : showResults : undefined} page={page} navigate={navigate} theme={studio?studioTheme:theme} setTheme={studio?setStudioTheme:setTheme}/>
+    <Header review={page==="Video Analysis"&&analysisResult||undefined} results={analysisResult ? page==="Video Analysis" ? jumpToVideo : showResults : undefined} page={page} navigate={navigate} theme={studio?studioTheme:theme} setTheme={studio?setStudioTheme:setTheme}/>
     <main>
       {(error||warning)&&<div className="wrap notice error-notice" role="alert">{error||warning}</div>}
       <div ref={transition} key={page} className="page-transition">
@@ -850,11 +791,11 @@ function Workspace({uid}:{uid:string}) {
           <Results key={runId} result={analysisResult} source={analysisResult.annotatedVideoUrl ?? selectedVideo?.previewUrl}
             initial={cardIndex} open={openSection}/>}
         {page === "Overview" ? content : <div id="analysis-workspace" tabIndex={-1} className="wrap workspace">
-          <div className="workspace-title">
+          {!(analysisResult&&page==="Video Analysis")&&<div className="workspace-title">
             <h1>{page==="Event Logs"?"History & logs":page}</h1>
             {selectedVideo && page!=="Video Analysis" && <span className="source-name"><Icon name="file" size={15}/>{selectedVideo.file.name}</span>}
           {page==="Video Analysis" && localOnly && <label className="keep-media"><input type="checkbox" checked={keep} onChange={e=>setKeep(e.target.checked)}/>Save video with results on this device</label>}
-          </div>
+          </div>}
           {content}
         </div>}
       </div>

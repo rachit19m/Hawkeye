@@ -154,7 +154,7 @@ test("manual boxes survive results-only history and stay separate from AI in the
     v.pause()
   })
   await click("Start analysis")
-  await page.getByText("Download PDF", { exact: true }).waitFor()
+  await page.getByRole("heading", {name:"Flight review"}).waitFor()
   await click("Next section")
   await click("Open Payload review")
   const panel = page.locator(".payload")

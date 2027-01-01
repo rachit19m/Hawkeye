@@ -28,10 +28,10 @@ test("drop a recording, compare two runs and download a report",async({page})=>{
     el.dispatchEvent(new DragEvent("drop",{dataTransfer,bubbles:true}))
   })
   await click("Start analysis")
-  await page.getByText("Processed",{exact:true}).waitFor()
+  await page.getByRole("heading", {name:"Flight review"}).waitFor()
   await page.locator('input[type="file"]').setInputFiles({name:"two.mp4",mimeType:"video/mp4",buffer:Buffer.from("fixture")})
   await click("Start analysis")
-  await page.getByText("Processed",{exact:true}).waitFor()
+  await page.getByRole("heading", {name:"Flight review"}).waitFor()
   await click("Previous section");
   await click("Open History & logs")
   await page.getByRole("checkbox",{name:"Compare"}).first().check()

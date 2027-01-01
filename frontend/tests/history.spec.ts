@@ -44,7 +44,7 @@ test("zero tracks persist without sample data and video storage requires opt-in"
   await box.check();
   await page.locator("input[type=file]").setInputFiles({name:"empty.mp4",mimeType:"video/mp4",buffer:Buffer.from("fixture")});
   await click("Start analysis");
-  await expect(page.getByText("Processed",{exact:true})).toBeVisible();
+  await expect(page.getByRole("heading", {name:"Flight review"})).toBeVisible();
   await click("Previous section");
   await click("Open History & logs");
   await expect(page.getByText(/Video saved/)).toBeVisible();
