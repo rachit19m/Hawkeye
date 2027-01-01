@@ -6,6 +6,7 @@ import { Account, History, useHistory, localOnly, type Entry } from "./history";
 import { gsap } from "gsap";
 import FlightScene from "./FlightScene";
 import { reviewGroups, possibleReturns, type Links } from "./returnReview";
+import PayloadEvidence from "./PayloadEvidence";
 import Parcel from "./Parcel";
 import { useLayoutEffect, Fragment, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -819,7 +820,7 @@ function Workspace({uid}:{uid:string}) {
   }
   const content = page === "Overview" ? <Overview runs={runs} openPage={navigate} video={selectedVideo} status={analysisStatus} result={analysisResult}/> : page === "Video Analysis" ? <VideoAnalysis marks={current?.marks??[]} saveMarks={current && selectedVideo ? marks=>update({...current,marks}):undefined} progress={progress} video={selectedVideo} status={analysisStatus} result={analysisResult} settings={settings} onSelectVideo={selectVideo} onReset={resetVideo} onRun={runAnalysis} stage={analysisStage} requestError={requestError} onDuration={duration => {
     if (Number.isFinite(duration)) setSelectedVideo(current => current && { ...current, duration });
-  }}/> : page === "Tracking & Trajectory" ? <Trajectory src={selectedVideo?.previewUrl??analysisResult?.annotatedVideoUrl} openVideo={()=>navigate("Video Analysis")} result={analysisResult} links={links} setLinks={value=>{setLinks(value);if(current)void update({...current,links:Array.from(value)})}}/> : page === "Payload Assessment" ? <><Parcel save={current ? measurements=>{void update({...current,measurements})}:undefined} src={selectedVideo?.previewUrl} choose={() => navigate("Video Analysis")}/>{analysisResult?.assessment && <TrackSummary result={analysisResult}/>}</> : page === "Event Logs" ? <History runs={runs} open={restore} remove={remove} update={update} events={<Logs records={records}/>}/> : page === "Dataset & Model" ? <ModelInfo/> : <Settings settings={settings} onSave={setSettings}/>;
+  }}/> : page === "Tracking & Trajectory" ? <Trajectory src={selectedVideo?.previewUrl??analysisResult?.annotatedVideoUrl} openVideo={()=>navigate("Video Analysis")} result={analysisResult} links={links} setLinks={value=>{setLinks(value);if(current)void update({...current,links:Array.from(value)})}}/> : page === "Payload Assessment" ? <><PayloadEvidence key={runId} file={selectedVideo?.file} result={analysisResult ?? undefined} saved={current?.payload} save={current ? payload=>update({...current,payload}):undefined}/><Parcel save={current ? measurements=>{void update({...current,measurements})}:undefined} src={selectedVideo?.previewUrl} choose={() => navigate("Video Analysis")}/>{analysisResult?.assessment && <TrackSummary result={analysisResult}/>}</> : page === "Event Logs" ? <History runs={runs} open={restore} remove={remove} update={update} events={<Logs records={records}/>}/> : page === "Dataset & Model" ? <ModelInfo/> : <Settings settings={settings} onSave={setSettings}/>;
   return <div className={"app"+(studio?" studio":"")} data-theme={studio?studioTheme:theme}>
     <Header page={page} navigate={navigate} theme={studio?studioTheme:theme} setTheme={studio?setStudioTheme:setTheme}/>
     <main>

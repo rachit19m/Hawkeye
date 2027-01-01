@@ -17,6 +17,7 @@ export type Entry = {
   annotated?: Blob;
   measurements?: object;
   marks?: Mark[];
+  payload?: import("./services/payload").Review[];
 };
 
 export function Account({children}:{children:(uid:string)=>ReactNode}) {
@@ -158,6 +159,7 @@ export function History({runs,open,update,remove,events}:{
               onChange={e=>select(e.target.checked?[...chosen.map(c=>c.id),entry.id]:selected.filter(id=>id!==entry.id))}/> Compare</label>}
           <small>Confidence threshold {r.analysisOptions.confidenceThreshold} · Persistence {r.analysisOptions.persistenceFrames} frames · {entry.original?"Video saved":"Results only"}</small></div>
           {entry.marks?.length ? <ManualList marks={entry.marks}/> : null}
+          {!!entry.payload?.length && <p>{entry.payload.length} manual payload observations saved</p>}
           {entry.measurements && <details><summary>Parcel measurements</summary><pre style={{whiteSpace:"pre-wrap"}}>{JSON.stringify(entry.measurements,null,2)}</pre></details>}
         </section>
       })}
