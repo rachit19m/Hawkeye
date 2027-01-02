@@ -92,6 +92,14 @@ function Track({
   points: Parameters<typeof extract>[1]
 }) {
   const [frames, setFrames] = useState<Evidence[]>([])
+  const [zoom, setZoom] = useState(1)
+  const viewport = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const el = viewport.current
+    if (!el) return
+    el.scrollLeft = (el.scrollWidth - el.clientWidth) / 2
+    el.scrollTop = (el.scrollHeight - el.clientHeight) / 2
+  }, [zoom])
   const [index, select] = useState(0)
   const [message, setMessage] = useState(
     file
@@ -153,15 +161,22 @@ function Track({
         ) : (
           current && (
             <>
-              <div className="pe-view">
+              <div className="pe-tools" role="group" aria-label="Evidence zoom">
+                <span>Original crop</span>
+                {[1, 2, 3].map(level => <button key={level} aria-pressed={zoom === level}
+                  onClick={() => setZoom(level)}>{level}×</button>)}
+              </div>
+              <div className="pe-view" ref={viewport} data-zoom={zoom} key={current.frame}>
+                <div className="pe-scale" style={{width: zoom * 100 + "%", maxWidth: 440 * zoom}}>
                 <Crop
                   key={current.frame}
                   item={current}
                   note={note}
                   record={record}
-                  disabled={busy || !save}
+                  disabled={busy || !save || zoom > 1}
                 />
-              </div>
+              </div></div>
+              {zoom > 1 && <p>Scroll to inspect the crop. Return to 1× to draw a box.</p>}
               <div className="pe-line">
                 <span>
                   ID {id} · Frame {current.frame} · {stamp(current.seconds)}
@@ -177,12 +192,15 @@ function Track({
                     key={e.frame}
                     aria-pressed={i === index}
                     onClick={() => {
+                      setZoom(1)
                       select(i)
                       setStatus("")
                     }}
                   >
                     <img src={e.image} alt="" />
                     {stamp(e.seconds)}
+                    {summary.supportingFrameIds.includes(e.frame) ? <span>✓ Support</span>
+                      : notes.some(n => n.frame === e.frame) ? <span>Reviewed</span> : null}
                   </button>
                 ))}
               </div>
@@ -222,8 +240,13 @@ function Track({
         <p>
           {summary.supportingFrames} supporting frames · {notes.length} reviewed
         </p>
+        {!!notes.length && !summary.supportingFrames && !summary.conflict && (
+          <p>For support, check two clear frames from the same segment at least 0.25 s apart.</p>
+        )}
         {summary.conflict && (
-          <p role="alert">Reviews disagree. Check the marked frames.</p>
+          <p role="alert">{summary.mismatch
+            ? "Attachment positions disagree relative to the drone. Recheck the boxes."
+            : "Reviews disagree. Check the marked frames."}</p>
         )}
         {current && (
           <ReviewForm
@@ -240,7 +263,7 @@ function Track({
             <summary>Saved observations</summary>
             {notes.map((n) => (
               <p key={n.frame}>
-                {stamp(n.seconds)} · {labels[n.decision]}
+                Frame {n.frame} · {stamp(n.seconds)} · {labels[n.decision]}
               </p>
             ))}
           </details>

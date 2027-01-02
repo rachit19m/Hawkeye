@@ -26,3 +26,12 @@
 .pe-panel details,.pe-panel span {display:block;margin:10px 0;font-size:13px}
 .pe-panel summary {cursor:pointer}
 @media(max-width:900px){.payload-grid{grid-template-columns:minmax(0,1fr)}}
+
+.payload .pe-tools{display:flex;align-items:center;gap:6px;margin-bottom:10px}
+.pe-tools span{margin-right:auto;color:var(--muted)}
+.pe-tools button{padding:6px 13px;border-radius:20px;background:var(--surface-2)}
+.pe-tools button[aria-pressed=true]{color:var(--bg);background:var(--text)}
+.payload .pe-view{display:block;overflow:auto;max-height:65vh}
+.pe-scale,.pe-scale .pe-crop{margin-inline:auto}
+.pe-view:not([data-zoom="1"]) .pe-crop{width:100%}
+.pe-strip span{display:block;font:500 11px/1.6 Inter,sans-serif}

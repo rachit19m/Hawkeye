@@ -4,8 +4,13 @@ import json
 import os
 from pathlib import Path
 
+from dataset import verify
+from verification import audit
 
-def run(mode, folder, checkpoint, destination, epochs):
+
+def run(mode, folder, checkpoint, destination, epochs, threshold=0.5):
+    if mode not in ("train", "validate", "evaluate") or not 0 < threshold <= 1:
+        raise ValueError("Unexpected mode or threshold")
     config = folder / "data.yaml"
     metadata = json.loads(config.read_text(encoding="utf-8"))
     if (metadata.get("names") != ["external_object"] or
@@ -23,6 +28,7 @@ def run(mode, folder, checkpoint, destination, epochs):
                    for p in paths}
         if present != {False, True}:
             raise ValueError(f"Missing positive or negative labels in {split}")
+    index = verify(folder)
     os.environ.update(YOLO_OFFLINE="true", WANDB_MODE="disabled",
                       COMET_MODE="DISABLED", CLEARML_OFFLINE_MODE="1")
     from ultralytics import YOLO
@@ -36,16 +42,27 @@ def run(mode, folder, checkpoint, destination, epochs):
     else:
         if model.names != {0: "external_object"}:
             raise ValueError("Expected one attachment class")
-        metrics = model.val(**options, split="test")
-        print(json.dumps(dict(split="test", map50=float(metrics.box.map50),
-                              map50_95=float(metrics.box.map)), allow_nan=False))
+        split = "val" if mode == "validate" else "test"
+        metrics = model.val(**options, split=split)
+        rows = {k: v for k, v in index.items() if v["split"] == split}
+        predictions = {}
+        for key in rows:
+            path = folder / "images" / split / (key + ".png")
+            result, = model.predict(str(path), device="cpu", imgsz=640,
+                                    conf=threshold, save=False, verbose=False)
+            predictions[key] = list(zip(result.boxes.conf.tolist(),
+                                        result.boxes.xywhn.tolist(), strict=True))
+        report = dict(split=split, map50=float(metrics.box.map50),
+                      map50_95=float(metrics.box.map), audit=audit(rows, predictions, threshold))
+        print(json.dumps(report, allow_nan=False))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("train", "evaluate"))
+    parser.add_argument("mode", choices=("train", "validate", "evaluate"))
     parser.add_argument("folder", type=Path)
     parser.add_argument("checkpoint", type=Path)
     parser.add_argument("destination", type=Path)
     parser.add_argument("--epochs", type=int, default=25)
+    parser.add_argument("--threshold", type=float, default=0.5)
     run(**vars(parser.parse_args()))

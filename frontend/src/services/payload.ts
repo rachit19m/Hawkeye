@@ -9,6 +9,7 @@ type Direct = DetectionPoint & {
 }
 type Candidate = Direct & { crowded: boolean }
 export type Evidence = {
+  source?: "measured"
   track: string
   segment: string
   frame: number
@@ -29,28 +30,52 @@ export type Review = Omit<Evidence, "image"> & {
   attachment?: Box
 }
 
+// Compare relative positions as the drone changes apparent size. The tolerance
+// is a conservative manual-review check, not a detector score or calibration.
+function compatible(a: Review, b: Review) {
+  if (a.decision !== "suspected") return true
+  const position = ({ attachment: box, drone }: Review) => [
+    (box!.x + box!.width / 2 - drone.x) / drone.width,
+    (box!.y + box!.height / 2 - drone.y) / drone.height,
+  ]
+  const [x, y] = position(a), [u, v] = position(b)
+  return Math.hypot(x - u, y - v) <= 0.35
+}
+
 export function summarize(notes: Review[]) {
-  const votes = notes.filter(
-    (n) =>
-      !n.flags.length &&
-      n.decision !== "insufficient" &&
-      (n.decision !== "suspected" || n.attachment),
-  )
-  const consistent = new Set(votes.map((n) => n.decision)).size === 1
-  // Estimated re-entry is a separate observation until identity is verified.
-  const supported = votes.filter((a) =>
-    votes.some(
-      (b) =>
-        a.segment === b.segment &&
-        a.frame !== b.frame &&
-        Math.abs(a.seconds - b.seconds) >= 0.25,
-    ),
-  )
+  const votes = notes.filter(n =>
+    !n.flags.length && Number.isFinite(n.seconds) && n.seconds >= 0 &&
+    Number.isInteger(n.frame) && n.frame >= 0 &&
+    (n.decision === "clear" ? !n.attachment :
+      n.decision === "suspected" && n.attachment &&
+      n.attachment.width >= 3 && n.attachment.height >= 3 &&
+      n.attachment.x >= n.crop.x && n.attachment.y >= n.crop.y &&
+      n.attachment.x + n.attachment.width <= n.crop.x + n.crop.width &&
+      n.attachment.y + n.attachment.height <= n.crop.y + n.crop.height))
+    .sort((a,b) => a.seconds - b.seconds)
+  const conflict = new Set(votes.map(n => n.decision)).size > 1
+  const support: Review[] = []
+  let mismatch = false
+  if (!conflict && new Set(votes.map(n => n.track)).size === 1) {
+    for (const segment of new Set(votes.map(n => n.segment))) {
+      const group = votes.filter(n => n.segment === segment)
+      const spaced: Review[] = []
+      for (const item of group) {
+        const prior = spaced.at(-1)
+        if (prior && (item.frame <= prior.frame || item.seconds - prior.seconds < 0.25)) continue
+        if (spaced.some(n => !compatible(n, item))) mismatch = true
+        spaced.push(item)
+      }
+      if (spaced.length >= 2) support.push(...spaced)
+    }
+  }
+  const supportingFrameIds = mismatch ? [] : support.map(n => n.frame)
   return {
-    decision:
-      consistent && supported.length ? votes[0].decision : "insufficient" as Decision,
-    supportingFrames: consistent ? supported.length : 0,
-    conflict: votes.length > 0 && !consistent,
+    decision: supportingFrameIds.length ? votes[0].decision : "insufficient" as Decision,
+    supportingFrames: supportingFrameIds.length,
+    supportingFrameIds,
+    conflict: conflict || mismatch,
+    mismatch,
   }
 }
 
@@ -63,6 +88,8 @@ export function indexDetections(result?: AnalysisResult) {
       if (
         !Number.isInteger(d.frame) ||
         d.frame < 0 ||
+        (result?.frameCount && d.frame >= result.frameCount) ||
+        d.confidence > 1 ||
         d.confidence <= 0 ||
         !d.width ||
         !d.height ||
@@ -216,6 +243,7 @@ export async function extract(
         const { flags, sharpness } = quality(drone, w, h, d.crowded, pixels)
         ranked.push({
           evidence: {
+            source: "measured",
             frame,
             seconds: sample.timestamp - start,
             segment: d.segment,

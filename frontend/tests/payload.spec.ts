@@ -158,6 +158,9 @@ test("manual boxes survive results-only history and stay separate from AI in the
   await click("Payload Assessment")
   const panel = page.locator(".payload")
   await expect(panel.locator(".pe-strip button")).toHaveCount(2)
+  await click("2×")
+  await expect(panel.locator(".pe-crop")).toHaveAttribute("data-draw","false")
+  await click("1×")
   const b = (await panel.locator(".pe-crop").boundingBox())!
   await page.mouse.move(b.x + b.width * 0.45, b.y + b.height * 0.5)
   await page.mouse.down()
@@ -165,6 +168,18 @@ test("manual boxes survive results-only history and stay separate from AI in the
   await page.mouse.up()
   await expect(panel.locator(".pe-box")).toBeVisible()
   await panel.locator(".pe-strip button").last().click()
+  const next = (await panel.locator(".pe-crop").boundingBox())!
+  await page.mouse.move(next.x+next.width*.45,next.y+next.height*.5)
+  await page.mouse.down()
+  await page.mouse.move(next.x+next.width*.55,next.y+next.height*.65)
+  await page.mouse.up()
+  await expect(panel).toContainText("2 supporting frames")
+  const support = page.waitForEvent("download")
+  await click("Export review JSON")
+  const doc = JSON.parse(await readFile(await (await support).path(),"utf8"))
+  expect(doc.manual.supportingFrameIds).toEqual([0,5])
+  expect(doc.ai).toMatchObject({confidence:null,decision:"insufficient",supportingFrames:0})
+  expect(doc.frames.every((f:{source:string})=>f.source==="measured")).toBe(true)
   await click("No visible payload")
   await expect(panel).toContainText("Reviews disagree")
   await page.getByLabel("Payload track").selectOption("2")
@@ -189,4 +204,20 @@ test("manual boxes survive results-only history and stay separate from AI in the
   expect(dataOut.manual.decision).toBe("insufficient")
   expect(dataOut.frames).toEqual([])
   expect(JSON.stringify(dataOut)).not.toContain("data:image")
+})
+
+test("manual support stays within a track and checks relative attachment positions", () => {
+  const a: Review = {
+    track:"1",segment:"1",flags:[],decision:"suspected",frame:0,seconds:0,
+    crop:{x:0,y:0,width:400,height:220},drone:box,
+    attachment:{x:145,y:120,width:22,height:20},
+  }
+  const moved = {...a,frame:9,seconds:.3,drone:{...box,x:200},attachment:{...a.attachment!,x:235}}
+  expect(summarize([a,moved]).supportingFrameIds).toEqual([0,9])
+  expect(summarize([a,{...moved,track:"2"}]).decision).toBe("insufficient")
+  expect(summarize([a,{...moved,attachment:a.attachment}])).toMatchObject({
+    decision:"insufficient",supportingFrames:0,mismatch:true,
+  })
+  expect(summarize([a,{...moved,attachment:{...moved.attachment,x:395}}]).supportingFrames).toBe(0)
+  expect(summarize([a,moved,{...moved,frame:10,seconds:.32}]).supportingFrames).toBe(2)
 })
